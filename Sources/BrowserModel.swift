@@ -53,6 +53,8 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable {
     var pendingURL: String?
     /// Адрес, к которому мы сами дописали https:// — если не откроется, пробуем http://.
     private var autoHTTPS: URL?
+    /// Страница не открылась — показываем свою страницу ошибки, как в Chrome.
+    @Published var loadError: LoadError?
     @Published var canGoBack = false
     @Published var canGoForward = false
     @Published var isLoading = false
@@ -151,28 +153,87 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable {
         }
 
         let url: URL
-        autoHTTPS = nil
-        if let u = URL(string: text), let scheme = u.scheme?.lowercased(),
-           ["http", "https", "file", "about"].contains(scheme) {
-            url = u
-        } else if !text.contains(" "), let guess = URL(string: "http://" + text),
-                  let host = guess.host, Self.isLocalHost(host) || guess.port != nil {
-            // Локальный сервер (localhost, 192.168.x.x, имя.local, адрес с портом) — по http
-            url = guess
-        } else if text.contains("."), !text.contains(" "), let u = URL(string: "https://" + text) {
-            url = u
-            autoHTTPS = u
+        if let parsed = Self.urlFromInput(text) {
+            url = parsed.url
+            autoHTTPS = parsed.canFallBackToHTTP ? parsed.url : nil
         } else {
             var comps = URLComponents(string: "https://www.google.com/search")!
             comps.queryItems = [URLQueryItem(name: "q", value: text)]
             url = comps.url!
+            autoHTTPS = nil
         }
         showsStartPage = false
+        loadError = nil
         webView.load(URLRequest(url: url))
     }
 
+    /// Текст из адресной строки или ярлыка → адрес. nil — это не адрес, а поисковый запрос.
+    /// canFallBackToHTTP — если по https не откроется, можно попробовать http.
+    nonisolated static func urlFromInput(_ input: String) -> (url: URL, canFallBackToHTTP: Bool)? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !text.contains(" ") else { return nil }
+        if let u = URL(string: text), let scheme = u.scheme?.lowercased(),
+           ["http", "https", "file", "about"].contains(scheme) {
+            // Явный https к локальному серверу — разрешаем откат на http
+            let local = scheme == "https" && Self.isLocalHost(u.host ?? "")
+            return (u, local)
+        }
+        if let guess = URL(string: "http://" + text), let host = guess.host,
+           Self.isLocalHost(host) || guess.port != nil {
+            // Локальный сервер (localhost, 192.168.x.x, имя.local, адрес с портом) — по http
+            return (guess, false)
+        }
+        if text.contains("."), let u = URL(string: "https://" + text) {
+            return (u, true)
+        }
+        return nil
+    }
+
+    /// Повторить: после ошибки — тот же адрес, иначе обычная перезагрузка.
+    func retry() {
+        if let error = loadError {
+            loadError = nil
+            webView.load(URLRequest(url: error.url))
+        } else {
+            webView.reload()
+        }
+    }
+
+    /// На странице результатов Google прячет шапку: логотип, меню и «Войти».
+    /// Поиск и сами результаты не трогает. Google часто меняет вёрстку, поэтому ищем
+    /// элементы по смыслу (ссылка-логотип на /webhp, ссылка входа на accounts.google.com).
+    private static let googleHeaderCleanup = #"""
+    (function () {
+      if (!/(^|\.)google\.[a-z.]+$/.test(location.hostname) || location.pathname !== '/search') return;
+      function hideEl(el) { if (el) el.style.setProperty('display', 'none', 'important'); }
+      function run() {
+        var logo = document.querySelector('a[href*="/webhp"], a[aria-label="Google"], img[alt="Google"], svg[aria-label="Google"]');
+        var account = document.querySelector('a[href*="accounts.google.com"]');
+        if (!logo && !account) return;
+        var hasSearch = function (el) { return el.querySelector('input[name=q], textarea[name=q], form'); };
+        if (logo && account) {
+          var common = logo.parentElement;
+          while (common && !common.contains(account)) common = common.parentElement;
+          if (common && common !== document.body && common !== document.documentElement && !hasSearch(common)) {
+            hideEl(common);
+            return;
+          }
+        }
+        hideEl(logo && (logo.closest('a') || logo));
+        hideEl(account);
+      }
+      var queued = false;
+      run();
+      new MutationObserver(function () {
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(function () { queued = false; run(); });
+      }).observe(document.documentElement, { childList: true, subtree: true });
+    })();
+    """#
+
     /// localhost, IPv4-адрес, *.local / *.lan / *.home
-    static func isLocalHost(_ host: String) -> Bool {
+    nonisolated static func isLocalHost(_ host: String) -> Bool {
         let h = host.lowercased()
         if h == "localhost" || h.hasSuffix(".local") || h.hasSuffix(".lan") || h.hasSuffix(".home") {
             return true
@@ -245,6 +306,10 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable {
         ucc.addUserScript(WKUserScript(source: consoleBridge,
                                        injectionTime: .atDocumentStart,
                                        forMainFrameOnly: false))
+        ucc.addUserScript(WKUserScript(source: Self.googleHeaderCleanup,
+                                       injectionTime: .atDocumentEnd,
+                                       forMainFrameOnly: true,
+                                       in: .defaultClient))
         ucc.addUserScript(WKUserScript(source: PasswordScripts.capture,
                                        injectionTime: .atDocumentEnd,
                                        forMainFrameOnly: true,
@@ -342,8 +407,13 @@ extension BrowserModel: WKNavigationDelegate {
         }
     }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        loadError = nil
+    }
+
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         autoHTTPS = nil
+        loadError = nil
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -363,6 +433,11 @@ extension BrowserModel: WKNavigationDelegate {
             }
         }
         report(error)
+        if let failed = ns.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? webView.url,
+           !(ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled),
+           !(ns.domain == "WebKitErrorDomain" && ns.code == 102) {
+            loadError = LoadError(url: failed, error: ns)
+        }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -471,5 +546,44 @@ enum Thumbnails {
 
     static func deleteAll() {
         try? FileManager.default.removeItem(at: dir)
+    }
+}
+
+/// Ошибка загрузки страницы с понятным текстом.
+struct LoadError: Equatable {
+    let url: URL
+    let code: Int
+    let title: String
+    let message: String
+
+    init(url: URL, error: NSError) {
+        self.url = url
+        self.code = error.code
+        let local = BrowserModel.isLocalHost(url.host ?? "")
+        title = "Не удаётся открыть сайт"
+        switch (error.domain, error.code) {
+        case (NSURLErrorDomain, NSURLErrorCannotFindHost), (NSURLErrorDomain, NSURLErrorDNSLookupFailed):
+            message = "Сервер \(url.host ?? "") не найден. Проверь адрес."
+        case (NSURLErrorDomain, NSURLErrorCannotConnectToHost):
+            message = local
+                ? "Сервер не отвечает. Проверь, что он запущен и телефон в той же Wi-Fi сети."
+                : "Сервер отклонил подключение."
+        case (NSURLErrorDomain, NSURLErrorTimedOut):
+            message = "Сервер слишком долго не отвечает."
+        case (NSURLErrorDomain, NSURLErrorNotConnectedToInternet), (NSURLErrorDomain, NSURLErrorNetworkConnectionLost):
+            message = local
+                ? "Нет доступа к локальной сети. Разреши: Настройки → Конфиденциальность и безопасность → Локальная сеть → SlideBrowser."
+                : "Нет подключения к интернету."
+        case (NSURLErrorDomain, NSURLErrorSecureConnectionFailed),
+             (NSURLErrorDomain, NSURLErrorServerCertificateUntrusted),
+             (NSURLErrorDomain, NSURLErrorServerCertificateHasBadDate),
+             (NSURLErrorDomain, NSURLErrorServerCertificateHasUnknownRoot),
+             (NSURLErrorDomain, NSURLErrorServerCertificateNotYetValid):
+            message = "Не удалось установить защищённое соединение (проблема с сертификатом)."
+        case (NSURLErrorDomain, NSURLErrorAppTransportSecurityRequiresSecureConnection):
+            message = "Сайт требует защищённое соединение."
+        default:
+            message = error.localizedDescription
+        }
     }
 }

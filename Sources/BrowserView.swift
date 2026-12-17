@@ -178,7 +178,7 @@ struct AddressBar: View {
 
             if !browser.showsStartPage {
                 Button {
-                    if browser.isLoading { browser.webView.stopLoading() } else { browser.webView.reload() }
+                    if browser.isLoading { browser.webView.stopLoading() } else { browser.retry() }
                 } label: {
                     Image(systemName: browser.isLoading ? "xmark" : "arrow.clockwise")
                 }
@@ -196,6 +196,9 @@ struct AddressBar: View {
         .onAppear { address = Self.display(browser.pageURL) }
         .onReceive(browser.$pageURL) { url in
             if !focused { address = Self.display(url) }
+        }
+        .onReceive(browser.$loadError) { error in
+            if let error, !focused { address = Self.display(error.url) }
         }
         // Нажал на строку — полный адрес (и он выделен), ушёл — снова коротко.
         .onChange(of: focused) { isFocused in

@@ -77,6 +77,9 @@ struct PageArea: View {
     var body: some View {
         ZStack {
             WebView(webView: browser.webView)
+            if let error = browser.loadError, !browser.showsStartPage {
+                ErrorPageView(error: error) { browser.retry() }
+            }
             if browser.showsStartPage {
                 StartPageView(browser: browser, shortcuts: shortcuts,
                               onOpenInNewTab: onOpenInNewTab)
@@ -268,7 +271,7 @@ struct AddShortcutView: View {
 
     private var normalizedURL: String {
         let s = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        return s.contains("://") ? s : "https://" + s
+        return BrowserModel.urlFromInput(s)?.url.absoluteString ?? ("https://" + s)
     }
 
     var body: some View {
@@ -297,5 +300,44 @@ struct AddShortcutView: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Страница ошибки (как в Chrome)
+
+struct ErrorPageView: View {
+    let error: LoadError
+    var onRetry: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 40))
+                    .foregroundStyle(.secondary)
+                Text(error.title)
+                    .font(.title2.bold())
+                Text(error.url.host ?? error.url.absoluteString)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text(error.message)
+                    .font(.body)
+                Text("Код ошибки: \(error.code)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button(action: onRetry) {
+                    Text("Повторить")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                }
+                .buttonStyle(.borderedProminent)
+                .padding(.top, 8)
+            }
+            .padding(24)
+            .padding(.top, 40)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(Color(.systemBackground))
     }
 }
