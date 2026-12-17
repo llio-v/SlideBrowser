@@ -66,9 +66,9 @@ private struct TabRow: View {
                     .foregroundStyle(.purple)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(tab.title.isEmpty ? "Новая вкладка" : tab.title)
+                Text(tab.showsStartPage || tab.title.isEmpty ? "Новая вкладка" : tab.title)
                     .lineLimit(1)
-                Text(tab.pageURL?.host ?? "")
+                Text(tab.showsStartPage ? "Стартовая страница" : (tab.pageURL?.host ?? ""))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

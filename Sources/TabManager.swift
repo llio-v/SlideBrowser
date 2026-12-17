@@ -55,7 +55,11 @@ final class TabManager: ObservableObject {
             selected = file.selected
         }
         if restored.isEmpty {
-            restored = [(BrowserModel(), Self.homePage)]
+            restored = [(BrowserModel(), "")]
+        }
+        // Пустой адрес = стартовая страница, показываем её сразу.
+        for (tab, url) in restored where url.isEmpty {
+            tab.showsStartPage = true
         }
         currentID = selected.flatMap { id in restored.first { $0.0.id == id }?.0.id } ?? restored[0].0.id
 
@@ -65,8 +69,8 @@ final class TabManager: ObservableObject {
         // Сначала возвращаем куки (в т.ч. сессионные), потом открываем страницы.
         Task {
             await CookieKeeper.restore()
-            for (tab, url) in restored {
-                tab.load(url.isEmpty ? Self.homePage : url)
+            for (tab, url) in restored where !url.isEmpty {
+                tab.load(url)
             }
         }
     }
@@ -80,8 +84,10 @@ final class TabManager: ObservableObject {
         tabs.append(tab)
         if let request {
             tab.webView.load(request)
+        } else if let url {
+            tab.load(url)
         } else {
-            tab.load(url ?? Self.homePage)
+            tab.showsStartPage = true
         }
         if select { currentID = tab.id }
         scheduleSave()
@@ -141,7 +147,7 @@ final class TabManager: ObservableObject {
             self.pendingCredential = cred
         }
         // Сохраняем вкладки, когда меняется адрес или заголовок.
-        subscriptions[tab.id] = tab.$pageURL.combineLatest(tab.$title)
+        subscriptions[tab.id] = tab.$pageURL.combineLatest(tab.$title, tab.$showsStartPage)
             .dropFirst()
             .sink { [weak self] _ in self?.scheduleSave() }
     }
@@ -161,7 +167,11 @@ final class TabManager: ObservableObject {
         // Вкладки инкогнито не сохраняются.
         let normal = tabs.filter { !$0.isPrivate }
         let file = TabsFile(
-            tabs: normal.map { TabState(id: $0.id, url: $0.pageURL?.absoluteString ?? "", title: $0.title) },
+            tabs: normal.map {
+                TabState(id: $0.id,
+                         url: $0.showsStartPage ? "" : ($0.pageURL?.absoluteString ?? ""),
+                         title: $0.showsStartPage ? "" : $0.title)
+            },
             selected: normal.contains { $0.id == currentID } ? currentID : normal.first?.id
         )
         if let data = try? JSONEncoder().encode(file) {

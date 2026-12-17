@@ -44,6 +44,8 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable {
 
     @Published var pageURL: URL?
     @Published var title: String = ""
+    /// Показана стартовая страница с ярлыками (вместо сайта).
+    @Published var showsStartPage = false
     @Published var canGoBack = false
     @Published var canGoForward = false
     @Published var isLoading = false
@@ -151,7 +153,13 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable {
             comps.queryItems = [URLQueryItem(name: "q", value: text)]
             url = comps.url!
         }
+        showsStartPage = false
         webView.load(URLRequest(url: url))
+    }
+
+    func showStartPage() {
+        webView.stopLoading()
+        showsStartPage = true
     }
 
     // MARK: - JavaScript

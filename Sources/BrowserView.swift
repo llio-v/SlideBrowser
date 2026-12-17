@@ -6,6 +6,7 @@ struct BrowserView: View {
     @StateObject private var passwords: PasswordManager
     @StateObject private var tabs: TabManager
     @StateObject private var store = ScriptStore()
+    @StateObject private var shortcuts = ShortcutStore()
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var showConsole = false
@@ -33,7 +34,9 @@ struct BrowserView: View {
         VStack(spacing: 0) {
             AddressBar(browser: browser, passwords: passwords)
                 .id(browser.id) // у каждой вкладки своя адресная строка
-            WebView(webView: browser.webView)
+            PageArea(browser: browser, shortcuts: shortcuts, history: history) { url in
+                tabs.newTab(url: url, isPrivate: browser.isPrivate)
+            }
             if showConsole {
                 Divider()
                 ConsoleView(browser: browser,
@@ -44,6 +47,7 @@ struct BrowserView: View {
             }
             Divider()
             BottomBar(browser: browser,
+                      shortcuts: shortcuts,
                       tabCount: tabs.tabs.count,
                       showConsole: showConsole,
                       onConsole: toggleConsole,
@@ -123,7 +127,7 @@ struct AddressBar: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        let logins = passwords.logins(for: browser.pageURL?.host)
+        let logins = browser.showsStartPage ? [] : passwords.logins(for: browser.pageURL?.host)
         HStack(spacing: 10) {
             if browser.isPrivate {
                 Image(systemName: "theatermasks.fill")
@@ -156,24 +160,29 @@ struct AddressBar: View {
                 }
             }
 
-            Button {
-                if browser.isLoading { browser.webView.stopLoading() } else { browser.webView.reload() }
-            } label: {
-                Image(systemName: browser.isLoading ? "xmark" : "arrow.clockwise")
+            if !browser.showsStartPage {
+                Button {
+                    if browser.isLoading { browser.webView.stopLoading() } else { browser.webView.reload() }
+                } label: {
+                    Image(systemName: browser.isLoading ? "xmark" : "arrow.clockwise")
+                }
             }
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
         .background(browser.isPrivate ? Color.purple.opacity(0.18) : Color.clear)
         .overlay(alignment: .bottom) {
-            if browser.isLoading {
+            if browser.isLoading && !browser.showsStartPage {
                 ProgressView(value: browser.progress)
                     .progressViewStyle(.linear)
             }
         }
-        .onAppear { address = browser.pageURL?.absoluteString ?? "" }
+        .onAppear { address = browser.showsStartPage ? "" : (browser.pageURL?.absoluteString ?? "") }
         .onReceive(browser.$pageURL) { url in
-            if !focused { address = url?.absoluteString ?? "" }
+            if !focused && !browser.showsStartPage { address = url?.absoluteString ?? "" }
+        }
+        .onReceive(browser.$showsStartPage) { start in
+            if !focused { address = start ? "" : (browser.pageURL?.absoluteString ?? "") }
         }
     }
 }
@@ -182,6 +191,7 @@ struct AddressBar: View {
 
 struct BottomBar: View {
     @ObservedObject var browser: BrowserModel
+    @ObservedObject var shortcuts: ShortcutStore
     let tabCount: Int
     let showConsole: Bool
     var onConsole: () -> Void
@@ -190,11 +200,16 @@ struct BottomBar: View {
 
     var body: some View {
         HStack {
-            Button { browser.webView.goBack() } label: { Image(systemName: "chevron.left") }
-                .disabled(!browser.canGoBack)
+            // Назад с первой страницы — на стартовую, вперёд со стартовой — обратно на сайт.
+            Button {
+                if browser.canGoBack { browser.webView.goBack() } else { browser.showStartPage() }
+            } label: { Image(systemName: "chevron.left") }
+                .disabled(browser.showsStartPage)
             Spacer()
-            Button { browser.webView.goForward() } label: { Image(systemName: "chevron.right") }
-                .disabled(!browser.canGoForward)
+            Button {
+                if browser.showsStartPage { browser.showsStartPage = false } else { browser.webView.goForward() }
+            } label: { Image(systemName: "chevron.right") }
+                .disabled(browser.showsStartPage ? browser.pageURL == nil : !browser.canGoForward)
             Spacer()
             Button(action: onConsole) {
                 Image(systemName: showConsole ? "terminal.fill" : "terminal")
@@ -219,6 +234,22 @@ struct BottomBar: View {
             Menu {
                 Button { onNewTab(false) } label: { Label("Новая вкладка", systemImage: "plus.square.on.square") }
                 Button { onNewTab(true) } label: { Label("Новая вкладка инкогнито", systemImage: "theatermasks") }
+                Button { browser.showStartPage() } label: { Label("Стартовая страница", systemImage: "house") }
+                if let url = browser.pageURL, !browser.showsStartPage {
+                    if let existing = shortcuts.item(for: url.absoluteString) {
+                        Button(role: .destructive) { shortcuts.remove(existing.id) } label: {
+                            Label("Убрать со стартовой страницы", systemImage: "star.slash")
+                        }
+                    } else {
+                        Button {
+                            shortcuts.add(title: browser.title.isEmpty ? (url.host ?? url.absoluteString) : browser.title,
+                                          url: url.absoluteString)
+                        } label: {
+                            Label("Добавить на стартовую страницу", systemImage: "star")
+                        }
+                    }
+                }
+                Divider()
                 Button { onSheet(.history) } label: { Label("История", systemImage: "clock.arrow.circlepath") }
                 Button { onSheet(.passwords) } label: { Label("Пароли", systemImage: "key") }
                 Button { onSheet(.scripts) } label: { Label("Скрипты", systemImage: "curlybraces") }
