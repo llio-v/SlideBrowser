@@ -29,10 +29,21 @@ struct ConsoleLine: Identifiable {
 }
 
 @MainActor
-final class BrowserModel: NSObject, ObservableObject {
+final class BrowserModel: NSObject, ObservableObject, Identifiable {
+    let id: UUID
+    let isPrivate: Bool
     let webView: WKWebView
 
+    /// Общее хранилище для всех вкладок инкогнито: только в памяти, на диск ничего не пишется.
+    private(set) static var privateStore = WKWebsiteDataStore.nonPersistent()
+
+    /// Стереть всё, что накопили вкладки инкогнито (куки, кэш, localStorage).
+    static func resetPrivateStore() {
+        privateStore = WKWebsiteDataStore.nonPersistent()
+    }
+
     @Published var pageURL: URL?
+    @Published var title: String = ""
     @Published var canGoBack = false
     @Published var canGoForward = false
     @Published var isLoading = false
@@ -40,6 +51,13 @@ final class BrowserModel: NSObject, ObservableObject {
     @Published var console: [ConsoleLine] = []
 
     private var scripts: [UserScript] = []
+
+    /// Страница загрузилась — для истории.
+    var onPageLoaded: ((URL, String) -> Void)?
+    /// Ссылка просит новое окно (target=_blank, window.open).
+    var onOpenInNewTab: ((URLRequest) -> Void)?
+    /// Пользователь вошёл на сайт — предложить сохранить пароль.
+    var onCredentialCaptured: ((CapturedCredential) -> Void)?
 
     /// Перехватывает console.log/warn/error и ошибки страницы и шлёт их в приложение.
     private let consoleBridge = #"""
@@ -75,9 +93,14 @@ final class BrowserModel: NSObject, ObservableObject {
     })();
     """#
 
-    override init() {
+    init(id: UUID = UUID(), isPrivate: Bool = false) {
+        self.id = id
+        self.isPrivate = isPrivate
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
+        // Обычные вкладки — постоянное хранилище (куки живут между запусками),
+        // инкогнито — временное в памяти.
+        config.websiteDataStore = isPrivate ? Self.privateStore : .default()
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.allowsBackForwardNavigationGestures = true
         if #available(iOS 16.4, *) {
@@ -89,8 +112,13 @@ final class BrowserModel: NSObject, ObservableObject {
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.configuration.userContentController.add(WeakScriptHandler(self), name: "jsConsole")
+        // Пароли перехватываются в изолированном мире: скрипты сайта не видят этот канал и не могут его подделать.
+        webView.configuration.userContentController.add(WeakScriptHandler(self),
+                                                        contentWorld: .defaultClient,
+                                                        name: "slidePasswords")
 
         webView.publisher(for: \.url).assign(to: &$pageURL)
+        webView.publisher(for: \.title).map { $0 ?? "" }.assign(to: &$title)
         webView.publisher(for: \.canGoBack).assign(to: &$canGoBack)
         webView.publisher(for: \.canGoForward).assign(to: &$canGoForward)
         webView.publisher(for: \.isLoading).assign(to: &$isLoading)
@@ -151,6 +179,16 @@ final class BrowserModel: NSObject, ObservableObject {
         }
     }
 
+    /// Подставить логин и пароль в форму на открытой странице.
+    func fill(username: String, password: String) {
+        let js = PasswordScripts.fill(username: username, password: password)
+        webView.evaluateJavaScript(js, in: nil, in: .defaultClient) { [weak self] result in
+            if case .success(let value) = result, (value as? Bool) == false {
+                self?.log("warn", "На странице не найдено поле для пароля")
+            }
+        }
+    }
+
     /// Обновить автоскрипты. Применяются при следующей загрузке страницы.
     func setScripts(_ scripts: [UserScript]) {
         self.scripts = scripts
@@ -163,6 +201,10 @@ final class BrowserModel: NSObject, ObservableObject {
         ucc.addUserScript(WKUserScript(source: consoleBridge,
                                        injectionTime: .atDocumentStart,
                                        forMainFrameOnly: false))
+        ucc.addUserScript(WKUserScript(source: PasswordScripts.capture,
+                                       injectionTime: .atDocumentEnd,
+                                       forMainFrameOnly: true,
+                                       in: .defaultClient))
         for script in scripts where script.enabled {
             ucc.addUserScript(WKUserScript(source: script.injectedSource,
                                            injectionTime: .atDocumentEnd,
@@ -219,6 +261,15 @@ extension BrowserModel: WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any] else { return }
+        if message.name == "slidePasswords" {
+            guard let password = body["password"] as? String, !password.isEmpty,
+                  let host = message.frameInfo.request.url?.host ?? webView.url?.host else { return }
+            let username = body["username"] as? String ?? ""
+            onCredentialCaptured?(CapturedCredential(host: PasswordManager.normalize(host),
+                                                     username: username,
+                                                     password: password))
+            return
+        }
         log(body["level"] as? String ?? "log", body["msg"] as? String ?? "")
     }
 }
@@ -237,6 +288,12 @@ final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
 // MARK: - Навигация
 
 extension BrowserModel: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let url = webView.url {
+            onPageLoaded?(url, webView.title ?? "")
+        }
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         report(error)
     }
@@ -254,7 +311,11 @@ extension BrowserModel: WKUIDelegate {
                  for navigationAction: WKNavigationAction,
                  windowFeatures: WKWindowFeatures) -> WKWebView? {
         if navigationAction.targetFrame == nil {
-            webView.load(navigationAction.request)
+            if let open = onOpenInNewTab {
+                open(navigationAction.request)
+            } else {
+                webView.load(navigationAction.request)
+            }
         }
         return nil
     }
