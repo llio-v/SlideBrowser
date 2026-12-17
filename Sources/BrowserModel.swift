@@ -7,13 +7,14 @@ struct ConsoleLine: Identifiable {
     let level: String
     let text: String
 
-    var prefix: String {
+    /// Значок строки (системная иконка iOS), nil — без значка.
+    var icon: String? {
         switch level {
-        case "input": return "› "
-        case "result": return "← "
-        case "warn": return "⚠️ "
-        case "error": return "⛔️ "
-        default: return ""
+        case "input": return "chevron.right"
+        case "result": return "arrow.turn.down.left"
+        case "warn": return "exclamationmark.triangle.fill"
+        case "error": return "xmark.octagon.fill"
+        default: return nil
         }
     }
 

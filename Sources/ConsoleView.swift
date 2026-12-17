@@ -23,7 +23,7 @@ struct ConsoleView: View {
         .background(Color(.secondarySystemBackground))
     }
 
-    /// Шапка: тап — свернуть/развернуть, тянуть вверх/вниз — менять высоту, ✕ — закрыть.
+    /// Шапка: тап — свернуть/развернуть, тянуть вверх/вниз — менять высоту, крестик — закрыть.
     private var header: some View {
         HStack(spacing: 14) {
             Button {
@@ -34,10 +34,7 @@ struct ConsoleView: View {
                         .font(.footnote.weight(.semibold))
                     Text("Консоль").font(.headline)
                     if !expanded, let last = browser.console.last {
-                        Text(last.prefix + last.text)
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(last.color)
-                            .lineLimit(1)
+                        ConsoleLineView(line: last, singleLine: true)
                     }
                 }
                 .contentShape(Rectangle())
@@ -91,10 +88,7 @@ struct ConsoleView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
                         ForEach(browser.console) { line in
-                            Text(line.prefix + line.text)
-                                .font(.system(.caption, design: .monospaced))
-                                .foregroundStyle(line.color)
-                                .textSelection(.enabled)
+                            ConsoleLineView(line: line)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .id(line.id)
                         }
@@ -137,6 +131,27 @@ struct ConsoleView: View {
                 .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .padding(8)
+    }
+}
+
+/// Строка консоли: значок + текст.
+struct ConsoleLineView: View {
+    let line: ConsoleLine
+    var singleLine = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            if let icon = line.icon {
+                Image(systemName: icon)
+                    .font(.system(size: 10, weight: .bold))
+                    .frame(width: 12)
+            }
+            Text(line.text)
+                .font(.system(.caption, design: .monospaced))
+                .lineLimit(singleLine ? 1 : nil)
+                .textSelection(.enabled)
+        }
+        .foregroundStyle(line.color)
     }
 }
 
