@@ -156,7 +156,6 @@ struct AddressBar: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.go)
-                .multilineTextAlignment(focused ? .leading : .center)
                 .focused($focused)
                 .onSubmit { browser.load(address) }
 
@@ -212,21 +211,9 @@ struct AddressBar: View {
         }
     }
 
-    /// Как в Safari/Chrome: запрос, если это поиск, иначе только домен.
+    /// В адресной строке — полная ссылка.
     static func display(_ url: URL?) -> String {
-        guard let url, let host = url.host?.lowercased() else { return url?.absoluteString ?? "" }
-        let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        let isSearch = url.path.contains("search") || host.hasPrefix("yandex.") || host.contains("duckduckgo.")
-        if isSearch,
-           let query = comps?.queryItems?.first(where: { $0.name == "q" || $0.name == "text" })?.value,
-           !query.isEmpty {
-            return query
-        }
-        var h = host
-        if h.hasPrefix("www.") { h.removeFirst(4) }
-        if h.hasPrefix("m.") { h.removeFirst(2) }
-        if let port = url.port { h += ":\(port)" } // локальные адреса показываем с портом
-        return h
+        url?.absoluteString ?? ""
     }
 }
 
