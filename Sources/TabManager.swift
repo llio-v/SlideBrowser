@@ -18,7 +18,9 @@ private struct TabsFile: Codable {
 @MainActor
 final class TabManager: ObservableObject {
     @Published private(set) var tabs: [BrowserModel] = []
-    @Published private(set) var currentID: UUID
+    @Published private(set) var currentID: UUID {
+        didSet { if didStartLoading { loadIfPending(current) } }
+    }
     /// Сайт предложил сохранить пароль — показать вопрос.
     @Published var pendingCredential: CapturedCredential?
 
@@ -28,6 +30,9 @@ final class TabManager: ObservableObject {
     static let homePage = "https://www.google.com"
 
     private var scripts: [UserScript] = []
+    private var didStartLoading = false
+    /// Файл со вкладками есть, но iOS не дала его прочитать — тогда не затираем его.
+    private var restoreFailed = false
     private var subscriptions: [UUID: AnyCancellable] = [:]
     private var saveWork: DispatchWorkItem?
     private static var fileURL: URL {
@@ -47,10 +52,17 @@ final class TabManager: ObservableObject {
         // Восстанавливаем вкладки (пока без загрузки — сначала вернём куки).
         var restored: [(BrowserModel, String)] = []
         var selected: UUID?
-        if let data = try? Data(contentsOf: Self.fileURL),
-           let file = try? JSONDecoder().decode(TabsFile.self, from: data) {
+        let fileExists = FileManager.default.fileExists(atPath: Self.fileURL.path)
+        let data = try? Data(contentsOf: Self.fileURL)
+        if fileExists && data == nil { restoreFailed = true }
+        if let data, let file = try? JSONDecoder().decode(TabsFile.self, from: data) {
             for t in file.tabs {
-                restored.append((BrowserModel(id: t.id), t.url))
+                let tab = BrowserModel(id: t.id)
+                if !t.url.isEmpty {
+                    tab.pendingURL = t.url   // загрузится, когда вкладку откроют
+                    tab.title = t.title
+                }
+                restored.append((tab, t.url))
             }
             selected = file.selected
         }
@@ -66,13 +78,27 @@ final class TabManager: ObservableObject {
         for (tab, _) in restored { attach(tab) }
         tabs = restored.map { $0.0 }
 
-        // Сначала возвращаем куки (в т.ч. сессионные), потом открываем страницы.
-        Task {
+        // Сначала возвращаем куки (в т.ч. сессионные), потом открываем текущую вкладку.
+        // Если iOS долго не отвечает с куки — не ждём больше 1.5 с.
+        Task { [weak self] in
             await CookieKeeper.restore()
-            for (tab, url) in restored where !url.isEmpty {
-                tab.load(url)
-            }
+            self?.startLoading()
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            self?.startLoading()
+        }
+    }
+
+    private func startLoading() {
+        guard !didStartLoading else { return }
+        didStartLoading = true
+        loadIfPending(current)
+    }
+
+    /// Восстановленные вкладки грузятся только когда их открывают — быстрее старт.
+    private func loadIfPending(_ tab: BrowserModel) {
+        guard let url = tab.pendingURL, tab.webView.url == nil else { return }
+        tab.load(url)
     }
 
     // MARK: - Вкладки
@@ -166,18 +192,20 @@ final class TabManager: ObservableObject {
     /// Сохранить вкладки и куки прямо сейчас (при уходе приложения в фон).
     func saveNow() {
         saveWork?.cancel()
+        guard !restoreFailed else { return }
         // Вкладки инкогнито не сохраняются.
         let normal = tabs.filter { !$0.isPrivate }
         let file = TabsFile(
             tabs: normal.map {
                 TabState(id: $0.id,
-                         url: $0.showsStartPage ? "" : ($0.pageURL?.absoluteString ?? ""),
+                         // ещё не загруженная вкладка сохраняет прежний адрес, а не пустой
+                         url: $0.showsStartPage ? "" : ($0.pageURL?.absoluteString ?? $0.pendingURL ?? ""),
                          title: $0.showsStartPage ? "" : $0.title)
             },
             selected: normal.contains { $0.id == currentID } ? currentID : normal.first?.id
         )
         if let data = try? JSONEncoder().encode(file) {
-            try? data.write(to: Self.fileURL, options: [.atomic, .completeFileProtection])
+            try? data.write(to: Self.fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
         Task { await CookieKeeper.save() }
     }
@@ -210,7 +238,7 @@ enum CookieKeeper {
             return dict
         }
         guard let data = try? PropertyListSerialization.data(fromPropertyList: list, format: .binary, options: 0) else { return }
-        try? data.write(to: fileURL, options: [.atomic, .completeFileProtection])
+        try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     @MainActor

@@ -49,6 +49,10 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable {
     @Published var snapshot: UIImage?
     /// Показана стартовая страница с ярлыками (вместо сайта).
     @Published var showsStartPage = false
+    /// Адрес восстановленной вкладки, которая ещё не загружалась (грузится при открытии).
+    var pendingURL: String?
+    /// Адрес, к которому мы сами дописали https:// — если не откроется, пробуем http://.
+    private var autoHTTPS: URL?
     @Published var canGoBack = false
     @Published var canGoForward = false
     @Published var isLoading = false
@@ -147,11 +151,17 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable {
         }
 
         let url: URL
+        autoHTTPS = nil
         if let u = URL(string: text), let scheme = u.scheme?.lowercased(),
            ["http", "https", "file", "about"].contains(scheme) {
             url = u
+        } else if !text.contains(" "), let guess = URL(string: "http://" + text),
+                  let host = guess.host, Self.isLocalHost(host) || guess.port != nil {
+            // Локальный сервер (localhost, 192.168.x.x, имя.local, адрес с портом) — по http
+            url = guess
         } else if text.contains("."), !text.contains(" "), let u = URL(string: "https://" + text) {
             url = u
+            autoHTTPS = u
         } else {
             var comps = URLComponents(string: "https://www.google.com/search")!
             comps.queryItems = [URLQueryItem(name: "q", value: text)]
@@ -159,6 +169,16 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable {
         }
         showsStartPage = false
         webView.load(URLRequest(url: url))
+    }
+
+    /// localhost, IPv4-адрес, *.local / *.lan / *.home
+    static func isLocalHost(_ host: String) -> Bool {
+        let h = host.lowercased()
+        if h == "localhost" || h.hasSuffix(".local") || h.hasSuffix(".lan") || h.hasSuffix(".home") {
+            return true
+        }
+        let parts = h.split(separator: ".")
+        return parts.count == 4 && parts.allSatisfy { UInt8($0) != nil }
     }
 
     func showStartPage() {
@@ -322,7 +342,26 @@ extension BrowserModel: WKNavigationDelegate {
         }
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        autoHTTPS = nil
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        // Сайт без https: мы сами дописали https:// — пробуем http://
+        let ns = error as NSError
+        let httpsProblems = [NSURLErrorSecureConnectionFailed, NSURLErrorCannotConnectToHost,
+                             NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasBadDate,
+                             NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid,
+                             NSURLErrorTimedOut, NSURLErrorNetworkConnectionLost]
+        if let auto = autoHTTPS, ns.domain == NSURLErrorDomain, httpsProblems.contains(ns.code),
+           var comps = URLComponents(url: auto, resolvingAgainstBaseURL: false) {
+            autoHTTPS = nil
+            comps.scheme = "http"
+            if let http = comps.url {
+                webView.load(URLRequest(url: http))
+                return
+            }
+        }
         report(error)
     }
 

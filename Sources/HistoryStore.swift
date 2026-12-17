@@ -61,7 +61,7 @@ final class HistoryStore: ObservableObject {
     func saveNow() {
         saveWork?.cancel()
         if let data = try? JSONEncoder().encode(entries) {
-            try? data.write(to: fileURL, options: [.atomic, .completeFileProtection])
+            try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
     }
 }

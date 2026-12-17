@@ -27,6 +27,7 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        NSLocalNetworkUsageDescription: Чтобы открывать сайты и серверы в твоей локальной сети
         NSFaceIDUsageDescription: Face ID защищает сохранённые пароли
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
