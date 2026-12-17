@@ -1,0 +1,290 @@
+import SwiftUI
+import WebKit
+import Combine
+
+struct ConsoleLine: Identifiable {
+    let id = UUID()
+    let level: String
+    let text: String
+
+    var prefix: String {
+        switch level {
+        case "input": return "› "
+        case "result": return "← "
+        case "warn": return "⚠️ "
+        case "error": return "⛔️ "
+        default: return ""
+        }
+    }
+
+    var color: Color {
+        switch level {
+        case "input": return .blue
+        case "result": return .green
+        case "warn": return .orange
+        case "error": return .red
+        default: return .primary
+        }
+    }
+}
+
+@MainActor
+final class BrowserModel: NSObject, ObservableObject {
+    let webView: WKWebView
+
+    @Published var pageURL: URL?
+    @Published var canGoBack = false
+    @Published var canGoForward = false
+    @Published var isLoading = false
+    @Published var progress: Double = 0
+    @Published var console: [ConsoleLine] = []
+
+    private var scripts: [UserScript] = []
+
+    /// Перехватывает console.log/warn/error и ошибки страницы и шлёт их в приложение.
+    private let consoleBridge = #"""
+    (function () {
+      if (window.__jsbConsole) return;
+      window.__jsbConsole = true;
+      function fmt(a) {
+        if (a === undefined) return 'undefined';
+        if (typeof a === 'string') return a;
+        if (a instanceof Error) return a.name + ': ' + a.message;
+        try { return JSON.stringify(a); } catch (e) { return String(a); }
+      }
+      function send(level, args) {
+        try {
+          var msg = Array.prototype.map.call(args, fmt).join(' ');
+          window.webkit.messageHandlers.jsConsole.postMessage({ level: level, msg: msg });
+        } catch (e) {}
+      }
+      ['log', 'info', 'warn', 'error', 'debug'].forEach(function (level) {
+        var orig = console[level];
+        console[level] = function () {
+          send(level, arguments);
+          if (orig) orig.apply(console, arguments);
+        };
+      });
+      window.addEventListener('error', function (e) {
+        send('error', [e.message + ' (' + (e.filename || '') + ':' + (e.lineno || 0) + ')']);
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        var r = e.reason;
+        send('error', ['Unhandled promise: ' + (r && r.message ? r.message : r)]);
+      });
+    })();
+    """#
+
+    override init() {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.allowsBackForwardNavigationGestures = true
+        if #available(iOS 16.4, *) {
+            webView.isInspectable = true
+        }
+        self.webView = webView
+        super.init()
+
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.configuration.userContentController.add(WeakScriptHandler(self), name: "jsConsole")
+
+        webView.publisher(for: \.url).assign(to: &$pageURL)
+        webView.publisher(for: \.canGoBack).assign(to: &$canGoBack)
+        webView.publisher(for: \.canGoForward).assign(to: &$canGoForward)
+        webView.publisher(for: \.isLoading).assign(to: &$isLoading)
+        webView.publisher(for: \.estimatedProgress).assign(to: &$progress)
+
+        rebuildUserScripts()
+    }
+
+    // MARK: - Навигация
+
+    func load(_ input: String) {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+
+        // javascript:... в адресной строке — выполнить как букмарклет
+        if text.lowercased().hasPrefix("javascript:") {
+            let body = String(text.dropFirst("javascript:".count))
+            run(body.removingPercentEncoding ?? body)
+            return
+        }
+
+        let url: URL
+        if let u = URL(string: text), let scheme = u.scheme?.lowercased(),
+           ["http", "https", "file", "about"].contains(scheme) {
+            url = u
+        } else if text.contains("."), !text.contains(" "), let u = URL(string: "https://" + text) {
+            url = u
+        } else {
+            var comps = URLComponents(string: "https://www.google.com/search")!
+            comps.queryItems = [URLQueryItem(name: "q", value: text)]
+            url = comps.url!
+        }
+        webView.load(URLRequest(url: url))
+    }
+
+    // MARK: - JavaScript
+
+    /// Выполнить код прямо сейчас на открытой странице.
+    func run(_ rawCode: String) {
+        let code = rawCode.straightQuotes
+        guard !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        log("input", code)
+
+        webView.evaluateJavaScript(code) { [weak self] result, error in
+            guard let self else { return }
+            if let error = error as NSError? {
+                if error.domain == WKError.errorDomain,
+                   error.code == WKError.Code.javaScriptResultTypeIsUnsupported.rawValue {
+                    self.log("result", "(выполнено, результат нельзя показать)")
+                } else {
+                    let msg = error.userInfo["WKJavaScriptExceptionMessage"] as? String
+                        ?? error.localizedDescription
+                    self.log("error", msg)
+                }
+            } else {
+                self.log("result", Self.describe(result))
+            }
+        }
+    }
+
+    /// Обновить автоскрипты. Применяются при следующей загрузке страницы.
+    func setScripts(_ scripts: [UserScript]) {
+        self.scripts = scripts
+        rebuildUserScripts()
+    }
+
+    private func rebuildUserScripts() {
+        let ucc = webView.configuration.userContentController
+        ucc.removeAllUserScripts()
+        ucc.addUserScript(WKUserScript(source: consoleBridge,
+                                       injectionTime: .atDocumentStart,
+                                       forMainFrameOnly: false))
+        for script in scripts where script.enabled {
+            ucc.addUserScript(WKUserScript(source: script.injectedSource,
+                                           injectionTime: .atDocumentEnd,
+                                           forMainFrameOnly: true))
+        }
+    }
+
+    func log(_ level: String, _ text: String) {
+        console.append(ConsoleLine(level: level, text: text))
+        if console.count > 500 {
+            console.removeFirst(console.count - 500)
+        }
+    }
+
+    private static func describe(_ value: Any?) -> String {
+        guard let value else { return "undefined" }
+        if value is NSNull { return "null" }
+        if let s = value as? String { return "\"\(s)\"" }
+        if let n = value as? NSNumber {
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return n.boolValue ? "true" : "false" }
+            return n.stringValue
+        }
+        if JSONSerialization.isValidJSONObject(value),
+           let data = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys]),
+           let s = String(data: data, encoding: .utf8) {
+            return s
+        }
+        return String(describing: value)
+    }
+
+    @discardableResult
+    private func present(_ vc: UIViewController) -> Bool {
+        guard var top = webView.window?.rootViewController else { return false }
+        while let next = top.presentedViewController { top = next }
+        top.present(vc, animated: true)
+        return true
+    }
+
+    private func report(_ error: Error) {
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
+        if ns.domain == "WebKitErrorDomain" && ns.code == 102 { return } // прерванная загрузка фрейма
+        log("error", "Ошибка загрузки: \(ns.localizedDescription)")
+    }
+}
+
+// MARK: - Сообщения из JS
+
+extension BrowserModel: WKScriptMessageHandler {
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any] else { return }
+        log(body["level"] as? String ?? "log", body["msg"] as? String ?? "")
+    }
+}
+
+/// Прослойка, чтобы WKUserContentController не держал модель сильной ссылкой.
+final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(_ target: WKScriptMessageHandler) { self.target = target }
+
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+// MARK: - Навигация
+
+extension BrowserModel: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        report(error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        report(error)
+    }
+}
+
+// MARK: - alert / confirm / prompt и ссылки target=_blank
+
+extension BrowserModel: WKUIDelegate {
+    func webView(_ webView: WKWebView,
+                 createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction,
+                 windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if navigationAction.targetFrame == nil {
+            webView.load(navigationAction.request)
+        }
+        return nil
+    }
+
+    func webView(_ webView: WKWebView,
+                 runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping () -> Void) {
+        let alert = UIAlertController(title: frame.request.url?.host, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
+        if !present(alert) { completionHandler() }
+    }
+
+    func webView(_ webView: WKWebView,
+                 runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping (Bool) -> Void) {
+        let alert = UIAlertController(title: frame.request.url?.host, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel) { _ in completionHandler(false) })
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
+        if !present(alert) { completionHandler(false) }
+    }
+
+    func webView(_ webView: WKWebView,
+                 runJavaScriptTextInputPanelWithPrompt prompt: String,
+                 defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping (String?) -> Void) {
+        let alert = UIAlertController(title: frame.request.url?.host, message: prompt, preferredStyle: .alert)
+        alert.addTextField { $0.text = defaultText }
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel) { _ in completionHandler(nil) })
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak alert] _ in
+            completionHandler(alert?.textFields?.first?.text)
+        })
+        if !present(alert) { completionHandler(nil) }
+    }
+}
