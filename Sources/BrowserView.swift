@@ -9,6 +9,10 @@ struct BrowserView: View {
     @FocusState private var addressFocused: Bool
     @State private var showConsole = false
     @State private var showScripts = false
+    @State private var consoleExpanded = true
+    @State private var consoleHeight: CGFloat = 280
+    /// Скрипт, который нужно выполнить после закрытия окна скриптов.
+    @State private var pendingScript: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -16,16 +20,19 @@ struct BrowserView: View {
             WebView(webView: browser.webView)
             if showConsole {
                 Divider()
-                ConsoleView(browser: browser)
-                    .frame(height: 280)
+                ConsoleView(browser: browser,
+                            expanded: $consoleExpanded,
+                            height: $consoleHeight) {
+                    withAnimation { showConsole = false }
+                }
             }
             Divider()
             bottomBar
         }
-        .sheet(isPresented: $showScripts) {
-            ScriptsView(store: store, browser: browser) {
+        .sheet(isPresented: $showScripts, onDismiss: runPendingScript) {
+            ScriptsView(store: store) { code in
+                pendingScript = code
                 showScripts = false
-                showConsole = true
             }
         }
         .onReceive(browser.$pageURL) { url in
@@ -40,6 +47,18 @@ struct BrowserView: View {
                 browser.load("https://www.google.com")
             }
         }
+    }
+
+    /// Запуск только после того, как окно скриптов полностью закрылось —
+    /// иначе alert() из скрипта не может показаться и приложение падает.
+    private func runPendingScript() {
+        guard let code = pendingScript else { return }
+        pendingScript = nil
+        withAnimation {
+            showConsole = true
+            consoleExpanded = true
+        }
+        browser.run(code)
     }
 
     private var addressBar: some View {
@@ -78,7 +97,13 @@ struct BrowserView: View {
                 .disabled(!browser.canGoForward)
             Spacer()
             Button {
-                withAnimation { showConsole.toggle() }
+                withAnimation {
+                    if showConsole && !consoleExpanded {
+                        consoleExpanded = true
+                    } else {
+                        showConsole.toggle()
+                    }
+                }
             } label: {
                 Image(systemName: showConsole ? "terminal.fill" : "terminal")
             }

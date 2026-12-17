@@ -2,9 +2,8 @@ import SwiftUI
 
 struct ScriptsView: View {
     @ObservedObject var store: ScriptStore
-    let browser: BrowserModel
-    /// Вызывается после «Выполнить сейчас»: закрыть список и показать консоль.
-    var onRun: () -> Void
+    /// «Выполнить сейчас»: передаёт код наружу, окно закрывается, код запускается после закрытия.
+    var onRun: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
 
@@ -14,7 +13,7 @@ struct ScriptsView: View {
                 Section {
                     ForEach(store.scripts) { script in
                         NavigationLink {
-                            ScriptEditor(script: script, store: store, browser: browser, onRun: onRun)
+                            ScriptEditor(script: script, store: store, onRun: onRun)
                         } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: script.enabled ? "checkmark.circle.fill" : "circle")
@@ -50,7 +49,7 @@ struct ScriptsView: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     NavigationLink {
-                        ScriptEditor(script: nil, store: store, browser: browser, onRun: onRun)
+                        ScriptEditor(script: nil, store: store, onRun: onRun)
                     } label: {
                         Image(systemName: "plus")
                     }
@@ -62,16 +61,14 @@ struct ScriptsView: View {
 
 struct ScriptEditor: View {
     @ObservedObject var store: ScriptStore
-    let browser: BrowserModel
-    var onRun: () -> Void
+    var onRun: (String) -> Void
 
     @State private var draft: UserScript
     private let isNew: Bool
     @Environment(\.dismiss) private var dismiss
 
-    init(script: UserScript?, store: ScriptStore, browser: BrowserModel, onRun: @escaping () -> Void) {
+    init(script: UserScript?, store: ScriptStore, onRun: @escaping (String) -> Void) {
         self.store = store
-        self.browser = browser
         self.onRun = onRun
         self.isNew = script == nil
         _draft = State(initialValue: script ?? UserScript(name: "Новый скрипт", match: "*", code: ""))
@@ -102,8 +99,7 @@ struct ScriptEditor: View {
 
             Section {
                 Button {
-                    browser.run(draft.code)
-                    onRun()
+                    onRun(draft.code)
                 } label: {
                     Label("Выполнить на текущей странице", systemImage: "play.fill")
                 }

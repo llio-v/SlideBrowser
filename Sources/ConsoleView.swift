@@ -2,21 +2,91 @@ import SwiftUI
 
 struct ConsoleView: View {
     @ObservedObject var browser: BrowserModel
+    @Binding var expanded: Bool
+    @Binding var height: CGFloat
+    var onClose: () -> Void
+
     @State private var input = ""
+    @State private var dragStartHeight: CGFloat?
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Консоль").font(.headline)
-                Spacer()
+            header
+            if expanded {
+                Divider()
+                logView
+                Divider()
+                inputBar
+            }
+        }
+        .frame(height: expanded ? height : nil)
+        .background(Color(.secondarySystemBackground))
+    }
+
+    /// Шапка: тап — свернуть/развернуть, тянуть вверх/вниз — менять высоту, ✕ — закрыть.
+    private var header: some View {
+        HStack(spacing: 14) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.up")
+                        .font(.footnote.weight(.semibold))
+                    Text("Консоль").font(.headline)
+                    if !expanded, let last = browser.console.last {
+                        Text(last.prefix + last.text)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(last.color)
+                            .lineLimit(1)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Spacer(minLength: 0)
+
+            if expanded {
                 Button("Очистить") { browser.console.removeAll() }
                     .font(.subheadline)
             }
-            .padding(.horizontal)
-            .padding(.vertical, 6)
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.footnote.weight(.semibold))
+                    .padding(6)
+            }
+        }
+        .padding(.horizontal)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
+        .overlay(alignment: .top) {
+            if expanded {
+                Capsule()
+                    .fill(Color.secondary.opacity(0.4))
+                    .frame(width: 36, height: 5)
+                    .padding(.top, 3)
+            }
+        }
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 8)
+                .onChanged { value in
+                    guard expanded else { return }
+                    let start = dragStartHeight ?? height
+                    dragStartHeight = start
+                    height = min(max(start - value.translation.height, 140), 620)
+                }
+                .onEnded { value in
+                    dragStartHeight = nil
+                    // Резкий свайп вниз — свернуть
+                    if value.predictedEndTranslation.height > 200 {
+                        withAnimation(.easeInOut(duration: 0.2)) { expanded = false }
+                    }
+                }
+        )
+    }
 
-            Divider()
-
+    private var logView: some View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
@@ -37,9 +107,9 @@ struct ConsoleView: View {
                     }
                 }
             }
+    }
 
-            Divider()
-
+    private var inputBar: some View {
             HStack(alignment: .bottom, spacing: 8) {
                 CodeEditor(text: $input, fontSize: 13)
                     .frame(height: 64)
@@ -67,8 +137,6 @@ struct ConsoleView: View {
                 .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .padding(8)
-        }
-        .background(Color(.secondarySystemBackground))
     }
 }
 

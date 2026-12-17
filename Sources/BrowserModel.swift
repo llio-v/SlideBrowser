@@ -193,10 +193,14 @@ final class BrowserModel: NSObject, ObservableObject {
         return String(describing: value)
     }
 
+    /// Показать окно поверх всего, пропуская окна, которые сейчас закрываются.
     @discardableResult
     private func present(_ vc: UIViewController) -> Bool {
         guard var top = webView.window?.rootViewController else { return false }
-        while let next = top.presentedViewController { top = next }
+        while let next = top.presentedViewController, !next.isBeingDismissed {
+            top = next
+        }
+        guard top.viewIfLoaded?.window != nil, !top.isBeingDismissed else { return false }
         top.present(vc, animated: true)
         return true
     }
@@ -259,19 +263,21 @@ extension BrowserModel: WKUIDelegate {
                  runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping () -> Void) {
+        let once = CallOnce<Void>(fallback: ()) { _ in completionHandler() }
         let alert = UIAlertController(title: frame.request.url?.host, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
-        if !present(alert) { completionHandler() }
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in once.call(()) })
+        present(alert)
     }
 
     func webView(_ webView: WKWebView,
                  runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping (Bool) -> Void) {
+        let once = CallOnce<Bool>(fallback: false) { completionHandler($0) }
         let alert = UIAlertController(title: frame.request.url?.host, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel) { _ in completionHandler(false) })
-        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
-        if !present(alert) { completionHandler(false) }
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel) { _ in once.call(false) })
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in once.call(true) })
+        present(alert)
     }
 
     func webView(_ webView: WKWebView,
@@ -279,12 +285,36 @@ extension BrowserModel: WKUIDelegate {
                  defaultText: String?,
                  initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping (String?) -> Void) {
+        let once = CallOnce<String?>(fallback: nil) { completionHandler($0) }
         let alert = UIAlertController(title: frame.request.url?.host, message: prompt, preferredStyle: .alert)
         alert.addTextField { $0.text = defaultText }
-        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel) { _ in completionHandler(nil) })
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel) { _ in once.call(nil) })
         alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak alert] _ in
-            completionHandler(alert?.textFields?.first?.text)
+            once.call(alert?.textFields?.first?.text)
         })
-        if !present(alert) { completionHandler(nil) }
+        present(alert)
+    }
+}
+
+/// WebKit роняет приложение, если ответ на alert/confirm/prompt не был отправлен.
+/// Эта обёртка гарантирует ровно один вызов: если окно так и не показалось
+/// и было удалено из памяти, отправляется ответ по умолчанию.
+final class CallOnce<T> {
+    private var handler: ((T) -> Void)?
+    private let fallback: T
+
+    init(fallback: T, _ handler: @escaping (T) -> Void) {
+        self.fallback = fallback
+        self.handler = handler
+    }
+
+    func call(_ value: T) {
+        let h = handler
+        handler = nil
+        h?(value)
+    }
+
+    deinit {
+        handler?(fallback)
     }
 }
