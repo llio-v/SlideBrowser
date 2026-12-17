@@ -303,21 +303,6 @@ struct BottomBar: View {
                 Divider()
                 Button { onSheet(.history) } label: { Label("История", systemImage: "clock.arrow.circlepath") }
                 Button { onSheet(.passwords) } label: { Label("Пароли", systemImage: "key") }
-                if let url = browser.pageURL, !browser.showsStartPage {
-                    Divider()
-                    if let existing = shortcuts.item(for: url.absoluteString) {
-                        Button(role: .destructive) { shortcuts.remove(existing.id) } label: {
-                            Label("Убрать со стартовой страницы", systemImage: "star.slash")
-                        }
-                    } else {
-                        Button {
-                            shortcuts.add(title: browser.title.isEmpty ? (url.host ?? url.absoluteString) : browser.title,
-                                          url: url.absoluteString)
-                        } label: {
-                            Label("Добавить на стартовую страницу", systemImage: "star")
-                        }
-                    }
-                }
             } label: {
                 Image(systemName: "ellipsis").frame(width: 44, height: 44)
             }
