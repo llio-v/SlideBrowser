@@ -145,6 +145,13 @@ final class TabManager: ObservableObject {
         scheduleSave()
     }
 
+    /// Закрыть все обычные или все вкладки инкогнито.
+    func closeAll(isPrivate: Bool) {
+        for id in tabs.filter({ $0.isPrivate == isPrivate }).map(\.id) {
+            close(id)
+        }
+    }
+
     func closeAll() {
         for tab in tabs { tab.webView.stopLoading() }
         tabs.removeAll()

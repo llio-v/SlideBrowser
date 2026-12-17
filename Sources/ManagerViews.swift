@@ -1,57 +1,138 @@
 import SwiftUI
 import WebKit
 
-// MARK: - Вкладки: карточки со снимком страницы и названием
+// MARK: - Вкладки: тёмный экран, переключатель инкогнито/обычные, карточки
 
 struct TabsView: View {
     @ObservedObject var tabs: TabManager
     @Environment(\.dismiss) private var dismiss
+    @State private var showPrivate: Bool
+    @State private var confirmCloseAll = false
 
+    init(tabs: TabManager) {
+        self.tabs = tabs
+        _showPrivate = State(initialValue: tabs.current.isPrivate)
+    }
+
+    private var list: [BrowserModel] { tabs.tabs.filter { $0.isPrivate == showPrivate } }
+    private var normalCount: Int { tabs.tabs.filter { !$0.isPrivate }.count }
     private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            topBar
             ScrollView {
-                LazyVGrid(columns: columns, spacing: 18) {
-                    ForEach(tabs.tabs) { tab in
-                        TabCard(tab: tab, isCurrent: tab.id == tabs.currentID) {
-                            withAnimation { tabs.close(tab.id) }
-                        }
-                        .onTapGesture {
-                            tabs.select(tab.id)
-                            dismiss()
+                if list.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: showPrivate ? "theatermasks" : "square.on.square")
+                            .font(.system(size: 40))
+                        Text(showPrivate ? "Нет вкладок инкогнито" : "Нет вкладок")
+                            .font(.headline)
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 120)
+                } else {
+                    LazyVGrid(columns: columns, spacing: 16) {
+                        ForEach(list) { tab in
+                            TabCard(tab: tab, isCurrent: tab.id == tabs.currentID) {
+                                withAnimation { tabs.close(tab.id) }
+                            }
+                            .onTapGesture {
+                                tabs.select(tab.id)
+                                dismiss()
+                            }
                         }
                     }
+                    .padding(14)
                 }
-                .padding(16)
             }
-            .background(Color(.systemGroupedBackground))
-            .navigationTitle("Вкладки: \(tabs.tabs.count)")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Готово") { dismiss() }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        tabs.newTab()
-                        dismiss()
-                    } label: { Image(systemName: "plus") }
-                    .contextMenu {
-                        Button {
-                            tabs.newTab(isPrivate: true)
-                            dismiss()
-                        } label: { Label("Новая вкладка инкогнито", systemImage: "theatermasks") }
-                    }
-                }
-                ToolbarItem(placement: .bottomBar) {
-                    Button("Закрыть все", role: .destructive) {
-                        tabs.closeAll()
-                        dismiss()
-                    }
-                }
+            bottomBar
+        }
+        .background(Color.black.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+        .confirmationDialog(showPrivate ? "Закрыть все вкладки инкогнито?" : "Закрыть все вкладки?",
+                            isPresented: $confirmCloseAll, titleVisibility: .visible) {
+            Button("Закрыть все", role: .destructive) {
+                tabs.closeAll(isPrivate: showPrivate)
             }
         }
+    }
+
+    // Сверху: [инкогнито | число] по центру и меню справа
+    private var topBar: some View {
+        HStack(spacing: 4) {
+            segment(selected: showPrivate) {
+                Image(systemName: "theatermasks")
+                    .font(.system(size: 19, weight: .medium))
+            } action: { showPrivate = true }
+
+            segment(selected: !showPrivate) {
+                Text("\(normalCount)")
+                    .font(.system(size: 15, weight: .bold))
+                    .frame(minWidth: 26, minHeight: 26)
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(lineWidth: 2.2))
+            } action: { showPrivate = false }
+        }
+        .padding(4)
+        .background(Color.white.opacity(0.14), in: Capsule())
+        .frame(maxWidth: .infinity)
+        .overlay(alignment: .trailing) {
+            Menu {
+                Button { tabs.newTab(isPrivate: true); dismiss() } label: {
+                    Label("Новая вкладка инкогнито", systemImage: "theatermasks")
+                }
+                Button(role: .destructive) { confirmCloseAll = true } label: {
+                    Label("Закрыть все", systemImage: "xmark.square")
+                }
+                .disabled(list.isEmpty)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 18, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .background(Color.white.opacity(0.14), in: Circle())
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+    }
+
+    private func segment<Content: View>(selected: Bool,
+                                        @ViewBuilder content: () -> Content,
+                                        action: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.15)) { action() }
+        } label: {
+            content()
+                .foregroundStyle(selected ? Color.black : Color.white)
+                .frame(width: 64, height: 40)
+                .background(selected ? Color.white : Color.clear, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // Снизу: закрыть все, ＋, готово
+    private var bottomBar: some View {
+        HStack {
+            Button("Закрыть все") { confirmCloseAll = true }
+                .disabled(list.isEmpty)
+            Spacer()
+            Button {
+                tabs.newTab(isPrivate: showPrivate)
+                dismiss()
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 22, weight: .medium))
+                    .frame(width: 52, height: 52)
+            }
+            Spacer()
+            Button("Готово") { dismiss() }
+                .fontWeight(.semibold)
+                .disabled(tabs.tabs.isEmpty)
+        }
+        .tint(.white)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 6)
     }
 }
 
@@ -63,74 +144,89 @@ private struct TabCard: View {
     private var title: String {
         if tab.showsStartPage { return "Новая вкладка" }
         if !tab.title.isEmpty { return tab.title }
-        return tab.pageURL?.host ?? "Новая вкладка"
+        return tab.pageURL?.host ?? URL(string: tab.pendingURL ?? "")?.host ?? "Новая вкладка"
+    }
+
+    private var urlString: String {
+        tab.pageURL?.absoluteString ?? tab.pendingURL ?? ""
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            ZStack(alignment: .topTrailing) {
-                preview
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 220)
-                    .background(Color(.secondarySystemGroupedBackground))
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(isCurrent ? Color.accentColor : Color(.separator),
-                                    lineWidth: isCurrent ? 3 : 0.5)
-                    )
-
+        VStack(spacing: 0) {
+            // Шапка: иконка, название, крестик
+            HStack(spacing: 8) {
+                icon
+                Text(title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.black)
+                    .lineLimit(1)
+                Spacer(minLength: 2)
                 Button(action: onClose) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 26, height: 26)
-                        .background(Color.black.opacity(0.55), in: Circle())
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color.black.opacity(0.55))
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
                 }
-                .padding(7)
+                .buttonStyle(.plain)
             }
+            .padding(.leading, 12)
+            .padding(.trailing, 4)
+            .frame(height: 42)
 
-            HStack(spacing: 5) {
-                if tab.isPrivate {
-                    Image(systemName: "theatermasks.fill")
-                        .font(.caption)
-                        .foregroundStyle(.purple)
-                }
-                Text(title)
-                    .font(.caption.weight(.medium))
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 4)
+            preview
+                .frame(maxWidth: .infinity)
+                .frame(height: 200)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .padding(.horizontal, 6)
+                .padding(.bottom, 6)
+        }
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .padding(4)
+        .overlay(
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .stroke(isCurrent ? Color.blue : Color.clear, lineWidth: 3)
+        )
+    }
+
+    @ViewBuilder
+    private var icon: some View {
+        if tab.isPrivate {
+            Image(systemName: "theatermasks.fill")
+                .font(.system(size: 15))
+                .foregroundStyle(.purple)
+                .frame(width: 22, height: 22)
+        } else if tab.showsStartPage || urlString.isEmpty {
+            Image(systemName: "square.grid.2x2")
+                .font(.system(size: 14))
+                .foregroundStyle(Color.black.opacity(0.5))
+                .frame(width: 22, height: 22)
+        } else {
+            SiteIcon(url: urlString, title: title, size: 22)
         }
     }
 
     @ViewBuilder
     private var preview: some View {
         if tab.showsStartPage {
-            Image(systemName: "square.grid.2x2")
-                .font(.system(size: 30))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Color(white: 0.95).overlay(
+                Image(systemName: "square.grid.2x2")
+                    .font(.system(size: 30))
+                    .foregroundStyle(Color.black.opacity(0.3))
+            )
         } else if let image = tab.snapshot {
-            // Верх страницы, обрезанный по карточке
-            Color.clear.overlay(alignment: .top) {
+            Color.white.overlay(alignment: .top) {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
             }
             .clipped()
         } else {
-            VStack(spacing: 8) {
+            Color(white: 0.95).overlay(
                 Image(systemName: "globe")
                     .font(.system(size: 30))
-                    .foregroundStyle(.secondary)
-                Text(tab.pageURL?.host ?? "")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .foregroundStyle(Color.black.opacity(0.3))
+            )
         }
     }
 }

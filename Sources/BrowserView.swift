@@ -13,6 +13,7 @@ struct BrowserView: View {
     @State private var consoleExpanded = true
     @State private var consoleHeight: CGFloat = 280
     @State private var sheet: Sheet?
+    @State private var showTabs = false
     /// Скрипт, который нужно выполнить после закрытия окна скриптов.
     @State private var pendingScript: String?
 
@@ -51,8 +52,12 @@ struct BrowserView: View {
                       tabCount: tabs.tabs.count,
                       onConsole: toggleConsole,
                       onSheet: { which in
-                          if which == .tabs { browser.captureSnapshot() } // свежий снимок для карточки
-                          sheet = which
+                          if which == .tabs {
+                              browser.captureSnapshot() // свежий снимок для карточки
+                              showTabs = true
+                          } else {
+                              sheet = which
+                          }
                       },
                       onNewTab: { tabs.newTab(isPrivate: $0) })
         }
@@ -65,7 +70,7 @@ struct BrowserView: View {
                     sheet = nil
                 }
             case .tabs:
-                TabsView(tabs: tabs)
+                EmptyView()
             case .history:
                 HistoryView(history: history) { url in
                     tabs.current.load(url)
@@ -73,6 +78,9 @@ struct BrowserView: View {
             case .passwords:
                 PasswordsView(passwords: passwords)
             }
+        }
+        .fullScreenCover(isPresented: $showTabs) {
+            TabsView(tabs: tabs)
         }
         .alert("Сохранить пароль?",
                isPresented: Binding(get: { tabs.pendingCredential != nil },
