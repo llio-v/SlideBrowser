@@ -1,29 +1,31 @@
 import SwiftUI
 import WebKit
 
-// MARK: - Вкладки
+// MARK: - Вкладки: карточки со снимком страницы и названием
 
 struct TabsView: View {
     @ObservedObject var tabs: TabManager
     @Environment(\.dismiss) private var dismiss
 
+    private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+
     var body: some View {
         NavigationStack {
-            List {
-                ForEach(tabs.tabs) { tab in
-                    TabRow(tab: tab, isCurrent: tab.id == tabs.currentID)
-                        .contentShape(Rectangle())
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 18) {
+                    ForEach(tabs.tabs) { tab in
+                        TabCard(tab: tab, isCurrent: tab.id == tabs.currentID) {
+                            withAnimation { tabs.close(tab.id) }
+                        }
                         .onTapGesture {
                             tabs.select(tab.id)
                             dismiss()
                         }
-                        .swipeActions {
-                            Button(role: .destructive) { tabs.close(tab.id) } label: {
-                                Label("Закрыть", systemImage: "xmark")
-                            }
-                        }
+                    }
                 }
+                .padding(16)
             }
+            .background(Color(.systemGroupedBackground))
             .navigationTitle("Вкладки: \(tabs.tabs.count)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -31,16 +33,16 @@ struct TabsView: View {
                     Button("Готово") { dismiss() }
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Button {
-                            tabs.newTab()
-                            dismiss()
-                        } label: { Label("Новая вкладка", systemImage: "plus") }
+                    Button {
+                        tabs.newTab()
+                        dismiss()
+                    } label: { Image(systemName: "plus") }
+                    .contextMenu {
                         Button {
                             tabs.newTab(isPrivate: true)
                             dismiss()
                         } label: { Label("Новая вкладка инкогнито", systemImage: "theatermasks") }
-                    } label: { Image(systemName: "plus") }
+                    }
                 }
                 ToolbarItem(placement: .bottomBar) {
                     Button("Закрыть все", role: .destructive) {
@@ -53,26 +55,82 @@ struct TabsView: View {
     }
 }
 
-private struct TabRow: View {
+private struct TabCard: View {
     @ObservedObject var tab: BrowserModel
     let isCurrent: Bool
+    var onClose: () -> Void
+
+    private var title: String {
+        if tab.showsStartPage { return "Новая вкладка" }
+        if !tab.title.isEmpty { return tab.title }
+        return tab.pageURL?.host ?? "Новая вкладка"
+    }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: isCurrent ? "circle.inset.filled" : "circle")
-                .foregroundStyle(isCurrent ? Color.accentColor : .secondary)
-            if tab.isPrivate {
-                Image(systemName: "theatermasks.fill")
-                    .foregroundStyle(.purple)
+        VStack(alignment: .leading, spacing: 7) {
+            ZStack(alignment: .topTrailing) {
+                preview
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 220)
+                    .background(Color(.secondarySystemGroupedBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(isCurrent ? Color.accentColor : Color(.separator),
+                                    lineWidth: isCurrent ? 3 : 0.5)
+                    )
+
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 26, height: 26)
+                        .background(Color.black.opacity(0.55), in: Circle())
+                }
+                .padding(7)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(tab.showsStartPage || tab.title.isEmpty ? "Новая вкладка" : tab.title)
+
+            HStack(spacing: 5) {
+                if tab.isPrivate {
+                    Image(systemName: "theatermasks.fill")
+                        .font(.caption)
+                        .foregroundStyle(.purple)
+                }
+                Text(title)
+                    .font(.caption.weight(.medium))
                     .lineLimit(1)
-                Text(tab.showsStartPage ? "Стартовая страница" : (tab.pageURL?.host ?? ""))
-                    .font(.caption)
+            }
+            .padding(.horizontal, 4)
+        }
+    }
+
+    @ViewBuilder
+    private var preview: some View {
+        if tab.showsStartPage {
+            Image(systemName: "square.grid.2x2")
+                .font(.system(size: 30))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let image = tab.snapshot {
+            // Верх страницы, обрезанный по карточке
+            Color.clear.overlay(alignment: .top) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            }
+            .clipped()
+        } else {
+            VStack(spacing: 8) {
+                Image(systemName: "globe")
+                    .font(.system(size: 30))
+                    .foregroundStyle(.secondary)
+                Text(tab.pageURL?.host ?? "")
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
+            .padding(10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }

@@ -45,6 +45,8 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable {
 
     @Published var pageURL: URL?
     @Published var title: String = ""
+    /// Последний снимок страницы — для карточки во вкладках.
+    @Published var snapshot: UIImage?
     /// Показана стартовая страница с ярлыками (вместо сайта).
     @Published var showsStartPage = false
     @Published var canGoBack = false
@@ -111,6 +113,7 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable {
         }
         self.webView = webView
         super.init()
+        if !isPrivate { snapshot = Thumbnails.load(id: id) }
 
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -161,6 +164,18 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable {
     func showStartPage() {
         webView.stopLoading()
         showsStartPage = true
+    }
+
+    /// Сделать снимок страницы (только видимой вкладки — у скрытых нет окна).
+    func captureSnapshot() {
+        guard !showsStartPage, webView.window != nil, webView.bounds.width > 0, webView.url != nil else { return }
+        let config = WKSnapshotConfiguration()
+        config.snapshotWidth = NSNumber(value: 320)
+        webView.takeSnapshot(with: config) { [weak self] image, _ in
+            guard let self, let image else { return }
+            self.snapshot = image
+            if !self.isPrivate { Thumbnails.save(image, id: self.id) } // инкогнито — только в памяти
+        }
     }
 
     // MARK: - JavaScript
@@ -301,6 +316,10 @@ extension BrowserModel: WKNavigationDelegate {
         if let url = webView.url {
             onPageLoaded?(url, webView.title ?? "")
         }
+        // Снимок для вкладок — чуть позже, когда страница дорисуется.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            self?.captureSnapshot()
+        }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -386,5 +405,32 @@ final class CallOnce<T> {
 
     deinit {
         handler?(fallback)
+    }
+}
+
+/// Снимки вкладок на диске (Caches), чтобы карточки были видны и после перезапуска.
+enum Thumbnails {
+    private static var dir: URL {
+        let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Thumbnails", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+
+    static func save(_ image: UIImage, id: UUID) {
+        guard let data = image.jpegData(compressionQuality: 0.7) else { return }
+        try? data.write(to: dir.appendingPathComponent("\(id.uuidString).jpg"), options: .atomic)
+    }
+
+    static func load(id: UUID) -> UIImage? {
+        UIImage(contentsOfFile: dir.appendingPathComponent("\(id.uuidString).jpg").path)
+    }
+
+    static func delete(id: UUID) {
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent("\(id.uuidString).jpg"))
+    }
+
+    static func deleteAll() {
+        try? FileManager.default.removeItem(at: dir)
     }
 }

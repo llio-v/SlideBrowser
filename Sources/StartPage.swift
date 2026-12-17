@@ -72,14 +72,13 @@ final class ShortcutStore: ObservableObject {
 struct PageArea: View {
     @ObservedObject var browser: BrowserModel
     @ObservedObject var shortcuts: ShortcutStore
-    @ObservedObject var history: HistoryStore
     var onOpenInNewTab: (String) -> Void
 
     var body: some View {
         ZStack {
             WebView(webView: browser.webView)
             if browser.showsStartPage {
-                StartPageView(browser: browser, shortcuts: shortcuts, history: history,
+                StartPageView(browser: browser, shortcuts: shortcuts,
                               onOpenInNewTab: onOpenInNewTab)
                     .transition(.opacity)
             }
@@ -92,41 +91,20 @@ struct PageArea: View {
 struct StartPageView: View {
     @ObservedObject var browser: BrowserModel
     @ObservedObject var shortcuts: ShortcutStore
-    @ObservedObject var history: HistoryStore
     var onOpenInNewTab: (String) -> Void
 
-    @State private var query = ""
     @State private var showAdd = false
     @State private var renaming: Shortcut?
     @State private var newName = ""
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
 
-    /// Последние разные сайты из истории.
-    private var recent: [HistoryEntry] {
-        var seen = Set<String>()
-        var result: [HistoryEntry] = []
-        for e in history.entries {
-            let host = URL(string: e.url)?.host ?? e.url
-            if seen.insert(host).inserted { result.append(e) }
-            if result.count == 5 { break }
-        }
-        return result
-    }
-
     var body: some View {
         ScrollView {
-            VStack(spacing: 26) {
-                header
-                searchField
-                shortcutsCard
-                if !browser.isPrivate && !recent.isEmpty {
-                    recentCard
-                }
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 40)
-            .padding(.bottom, 30)
+            shortcutsCard
+                .padding(.horizontal, 18)
+                .padding(.top, 24)
+                .padding(.bottom, 30)
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Color(.systemGroupedBackground))
@@ -144,47 +122,6 @@ struct StartPageView: View {
             }
             Button("Отмена", role: .cancel) { renaming = nil }
         }
-    }
-
-    @ViewBuilder
-    private var header: some View {
-        if browser.isPrivate {
-            VStack(spacing: 8) {
-                Image(systemName: "theatermasks.fill")
-                    .font(.system(size: 46))
-                    .foregroundStyle(.purple)
-                Text("Инкогнито").font(.title2.bold())
-                Text("История и пароли не сохраняются. Куки этой вкладки стираются, когда закрыта последняя вкладка инкогнито.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-        } else {
-            Text("SlideBrowser")
-                .font(.system(size: 40, weight: .heavy, design: .rounded))
-                .foregroundStyle(
-                    LinearGradient(colors: [.blue, .purple, .pink],
-                                   startPoint: .leading, endPoint: .trailing)
-                )
-        }
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Запрос в Google или URL", text: $query)
-                .keyboardType(.webSearch)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.go)
-                .onSubmit {
-                    browser.load(query)
-                    query = ""
-                }
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 14)
-        .background(Color(.secondarySystemGroupedBackground), in: Capsule())
     }
 
     private var shortcutsCard: some View {
@@ -240,49 +177,6 @@ struct StartPageView: View {
                     in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
-    private var recentCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Недавно открытые").font(.headline)
-            ForEach(recent) { entry in
-                Button {
-                    browser.load(entry.url)
-                } label: {
-                    HStack(spacing: 12) {
-                        SiteIcon(url: entry.url, title: entry.title, size: 36)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.title.isEmpty ? entry.url : entry.title)
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Text(URL(string: entry.url)?.host ?? entry.url)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .contextMenu {
-                    Button { onOpenInNewTab(entry.url) } label: {
-                        Label("Открыть в новой вкладке", systemImage: "plus.square.on.square")
-                    }
-                    if shortcuts.item(for: entry.url) == nil {
-                        Button {
-                            shortcuts.add(title: entry.title.isEmpty ? (URL(string: entry.url)?.host ?? entry.url) : entry.title,
-                                          url: entry.url)
-                        } label: {
-                            Label("Добавить на стартовую страницу", systemImage: "star")
-                        }
-                    }
-                }
-            }
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-    }
 }
 
 // MARK: - Иконка сайта (favicon, а если её нет — первая буква)

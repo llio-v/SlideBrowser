@@ -105,6 +105,7 @@ final class TabManager: ObservableObject {
         let tab = tabs.remove(at: index)
         tab.webView.stopLoading()
         subscriptions[id] = nil
+        Thumbnails.delete(id: id)
         if tab.isPrivate && !tabs.contains(where: \.isPrivate) {
             BrowserModel.resetPrivateStore() // закрыта последняя вкладка инкогнито — всё забываем
         }
@@ -122,6 +123,7 @@ final class TabManager: ObservableObject {
         for tab in tabs { tab.webView.stopLoading() }
         tabs.removeAll()
         subscriptions.removeAll()
+        Thumbnails.deleteAll()
         BrowserModel.resetPrivateStore()
         newTab()
     }

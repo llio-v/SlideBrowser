@@ -34,7 +34,7 @@ struct BrowserView: View {
         VStack(spacing: 0) {
             AddressBar(browser: browser, passwords: passwords)
                 .id(browser.id) // у каждой вкладки своя адресная строка
-            PageArea(browser: browser, shortcuts: shortcuts, history: history) { url in
+            PageArea(browser: browser, shortcuts: shortcuts) { url in
                 tabs.newTab(url: url, isPrivate: browser.isPrivate)
             }
             if showConsole {
@@ -49,9 +49,11 @@ struct BrowserView: View {
             BottomBar(browser: browser,
                       shortcuts: shortcuts,
                       tabCount: tabs.tabs.count,
-                      showConsole: showConsole,
                       onConsole: toggleConsole,
-                      onSheet: { sheet = $0 },
+                      onSheet: { which in
+                          if which == .tabs { browser.captureSnapshot() } // свежий снимок для карточки
+                          sheet = which
+                      },
                       onNewTab: { tabs.newTab(isPrivate: $0) })
         }
         .preferredColorScheme(browser.isPrivate ? .dark : nil)
@@ -134,8 +136,7 @@ struct AddressBar: View {
                     .foregroundStyle(.purple)
                     .accessibilityLabel("Инкогнито")
             }
-            TextField(browser.isPrivate ? "Инкогнито: адрес или поиск" : "Адрес, поиск или javascript:…",
-                      text: $address)
+            TextField("Адрес или поиск", text: $address)
                 .textFieldStyle(.roundedBorder)
                 .keyboardType(.webSearch)
                 .textInputAutocapitalization(.never)
@@ -187,13 +188,12 @@ struct AddressBar: View {
     }
 }
 
-// MARK: - Нижняя панель
+// MARK: - Нижняя панель (как в Chrome): ← → ＋ [вкладки] ⋯
 
 struct BottomBar: View {
     @ObservedObject var browser: BrowserModel
     @ObservedObject var shortcuts: ShortcutStore
     let tabCount: Int
-    let showConsole: Bool
     var onConsole: () -> Void
     var onSheet: (BrowserView.Sheet) -> Void
     var onNewTab: (_ isPrivate: Bool) -> Void
@@ -203,39 +203,56 @@ struct BottomBar: View {
             // Назад с первой страницы — на стартовую, вперёд со стартовой — обратно на сайт.
             Button {
                 if browser.canGoBack { browser.webView.goBack() } else { browser.showStartPage() }
-            } label: { Image(systemName: "chevron.left") }
-                .disabled(browser.showsStartPage)
+            } label: {
+                Image(systemName: "arrow.left").frame(width: 44, height: 44)
+            }
+            .disabled(browser.showsStartPage)
+
             Spacer()
+
             Button {
                 if browser.showsStartPage { browser.showsStartPage = false } else { browser.webView.goForward() }
-            } label: { Image(systemName: "chevron.right") }
-                .disabled(browser.showsStartPage ? browser.pageURL == nil : !browser.canGoForward)
-            Spacer()
-            Button(action: onConsole) {
-                Image(systemName: showConsole ? "terminal.fill" : "terminal")
+            } label: {
+                Image(systemName: "arrow.right").frame(width: 44, height: 44)
             }
+            .disabled(browser.showsStartPage ? browser.pageURL == nil : !browser.canGoForward)
+
             Spacer()
-            Button { onSheet(.scripts) } label: { Image(systemName: "curlybraces") }
-            Spacer()
-            Button { onSheet(.tabs) } label: {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 5)
-                        .stroke(lineWidth: 1.8)
-                        .frame(width: 22, height: 22)
-                    Text("\(tabCount)")
-                        .font(.system(size: 12, weight: .bold))
-                }
+
+            Button { onNewTab(false) } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 22, weight: .medium))
+                    .frame(width: 52, height: 52)
+                    .background(Color(.tertiarySystemFill), in: Circle())
             }
             .contextMenu {
-                Button { onNewTab(false) } label: { Label("Новая вкладка", systemImage: "plus") }
-                Button { onNewTab(true) } label: { Label("Новая вкладка инкогнито", systemImage: "theatermasks") }
+                Button { onNewTab(true) } label: {
+                    Label("Новая вкладка инкогнито", systemImage: "theatermasks")
+                }
             }
+
             Spacer()
+
+            Button { onSheet(.tabs) } label: {
+                Text("\(tabCount)")
+                    .font(.system(size: 13, weight: .bold))
+                    .frame(width: 24, height: 24)
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(lineWidth: 2))
+                    .frame(width: 44, height: 44)
+            }
+
+            Spacer()
+
             Menu {
-                Button { onNewTab(false) } label: { Label("Новая вкладка", systemImage: "plus.square.on.square") }
                 Button { onNewTab(true) } label: { Label("Новая вкладка инкогнито", systemImage: "theatermasks") }
-                Button { browser.showStartPage() } label: { Label("Стартовая страница", systemImage: "house") }
+                Divider()
+                Button(action: onConsole) { Label("Консоль", systemImage: "terminal") }
+                Button { onSheet(.scripts) } label: { Label("Скрипты", systemImage: "curlybraces") }
+                Divider()
+                Button { onSheet(.history) } label: { Label("История", systemImage: "clock.arrow.circlepath") }
+                Button { onSheet(.passwords) } label: { Label("Пароли", systemImage: "key") }
                 if let url = browser.pageURL, !browser.showsStartPage {
+                    Divider()
                     if let existing = shortcuts.item(for: url.absoluteString) {
                         Button(role: .destructive) { shortcuts.remove(existing.id) } label: {
                             Label("Убрать со стартовой страницы", systemImage: "star.slash")
@@ -249,17 +266,14 @@ struct BottomBar: View {
                         }
                     }
                 }
-                Divider()
-                Button { onSheet(.history) } label: { Label("История", systemImage: "clock.arrow.circlepath") }
-                Button { onSheet(.passwords) } label: { Label("Пароли", systemImage: "key") }
-                Button { onSheet(.scripts) } label: { Label("Скрипты", systemImage: "curlybraces") }
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Image(systemName: "ellipsis").frame(width: 44, height: 44)
             }
         }
-        .font(.title3)
-        .padding(.horizontal, 22)
-        .padding(.vertical, 10)
+        .font(.system(size: 20, weight: .regular))
+        .tint(.primary) // серые неактивные стрелки, как в Chrome
+        .padding(.horizontal, 14)
+        .padding(.vertical, 4)
         .background(.bar)
     }
 }
