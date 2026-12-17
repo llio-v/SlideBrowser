@@ -33,7 +33,7 @@ struct BrowserView: View {
         let browser = tabs.current
         VStack(spacing: 0) {
             AddressBar(browser: browser, passwords: passwords)
-                .id(browser.id) // у каждой вкладки своя адресная строка
+                .id(browser.id) // у каждой вкладки своя адресная строка; на стартовой странице скрыта
             PageArea(browser: browser, shortcuts: shortcuts) { url in
                 tabs.newTab(url: url, isPrivate: browser.isPrivate)
             }
@@ -129,8 +129,14 @@ struct AddressBar: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        let logins = browser.showsStartPage ? [] : passwords.logins(for: browser.pageURL?.host)
-        HStack(spacing: 10) {
+        if !browser.showsStartPage {
+            bar
+        }
+    }
+
+    private var bar: some View {
+        let logins = passwords.logins(for: browser.pageURL?.host)
+        return HStack(spacing: 10) {
             if browser.isPrivate {
                 Image(systemName: "theatermasks.fill")
                     .foregroundStyle(.purple)

@@ -93,6 +93,7 @@ struct StartPageView: View {
     @ObservedObject var shortcuts: ShortcutStore
     var onOpenInNewTab: (String) -> Void
 
+    @State private var query = ""
     @State private var showAdd = false
     @State private var renaming: Shortcut?
     @State private var newName = ""
@@ -101,10 +102,14 @@ struct StartPageView: View {
 
     var body: some View {
         ScrollView {
-            shortcutsCard
-                .padding(.horizontal, 18)
-                .padding(.top, 24)
-                .padding(.bottom, 30)
+            VStack(spacing: 26) {
+                header
+                searchField
+                shortcutsCard
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 70)
+            .padding(.bottom, 30)
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Color(.systemGroupedBackground))
@@ -122,6 +127,44 @@ struct StartPageView: View {
             }
             Button("Отмена", role: .cancel) { renaming = nil }
         }
+    }
+
+    /// Надпись в стиле иконки: светлый текст + сиреневый квадрат-точка.
+    private var header: some View {
+        VStack(spacing: 10) {
+            if browser.isPrivate {
+                Image(systemName: "theatermasks.fill")
+                    .font(.system(size: 30))
+                    .foregroundStyle(.purple)
+            }
+            HStack(alignment: .lastTextBaseline, spacing: 3) {
+                Text(browser.isPrivate ? "Инкогнито" : "SlideBrowser")
+                    .font(.system(size: 36, weight: .medium))
+                    .tracking(-0.5)
+                    .foregroundStyle(.primary)
+                Rectangle()
+                    .fill(Color(red: 0.62, green: 0.67, blue: 0.96))
+                    .frame(width: 9, height: 9)
+            }
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Запрос в Google или URL", text: $query)
+                .keyboardType(.webSearch)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.go)
+                .onSubmit {
+                    browser.load(query)
+                    query = ""
+                }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+        .background(Color(.secondarySystemGroupedBackground), in: Capsule())
     }
 
     private var shortcutsCard: some View {
