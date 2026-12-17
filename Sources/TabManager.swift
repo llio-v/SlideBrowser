@@ -26,6 +26,7 @@ final class TabManager: ObservableObject {
 
     let history: HistoryStore
     let passwords: PasswordManager
+    let adBlocker: AdBlocker
 
     static let homePage = "https://www.google.com"
 
@@ -45,9 +46,10 @@ final class TabManager: ObservableObject {
         tabs.first { $0.id == currentID } ?? tabs[0]
     }
 
-    init(history: HistoryStore, passwords: PasswordManager) {
+    init(history: HistoryStore, passwords: PasswordManager, adBlocker: AdBlocker) {
         self.history = history
         self.passwords = passwords
+        self.adBlocker = adBlocker
 
         // Восстанавливаем вкладки (пока без загрузки — сначала вернём куки).
         var restored: [(BrowserModel, String)] = []
@@ -80,12 +82,23 @@ final class TabManager: ObservableObject {
 
         // Сначала возвращаем куки (в т.ч. сессионные), потом открываем текущую вкладку.
         // Если iOS долго не отвечает с куки — не ждём больше 1.5 с.
+        adBlocker.onChange = { [weak self] in self?.applyAdBlock(reload: true) }
         Task { [weak self] in
+            await adBlocker.compile()          // правила блокировки — до первой загрузки
+            self?.applyAdBlock(reload: false)
             await CookieKeeper.restore()
             self?.startLoading()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             self?.startLoading()
+        }
+    }
+
+    /// Применить блокировщик ко всем вкладкам (после включения/выключения или нового исключения).
+    private func applyAdBlock(reload: Bool) {
+        for tab in tabs { adBlocker.apply(to: tab.webView) }
+        if reload, !current.showsStartPage, current.webView.url != nil {
+            current.webView.reload()
         }
     }
 
@@ -168,6 +181,7 @@ final class TabManager: ObservableObject {
 
     private func attach(_ tab: BrowserModel) {
         tab.setScripts(scripts)
+        adBlocker.apply(to: tab.webView)
         let isPrivate = tab.isPrivate
         tab.onPageLoaded = { [weak self] url, title in
             if !isPrivate { self?.history.add(url: url, title: title) } // инкогнито не пишет историю

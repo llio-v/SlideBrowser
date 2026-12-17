@@ -114,6 +114,7 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable {
         config.websiteDataStore = isPrivate ? Self.privateStore : .default()
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.allowsBackForwardNavigationGestures = true
+        webView.isFindInteractionEnabled = true // поиск по странице (как в Safari)
         if #available(iOS 16.4, *) {
             webView.isInspectable = true
         }
@@ -242,6 +243,11 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable {
         }
         let parts = h.split(separator: ".")
         return parts.count == 4 && parts.allSatisfy { UInt8($0) != nil }
+    }
+
+    /// Открыть системную панель поиска по странице.
+    func showFind() {
+        webView.findInteraction?.presentFindNavigator(showingReplace: false)
     }
 
     func showStartPage() {

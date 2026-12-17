@@ -5,6 +5,7 @@ struct BrowserView: View {
     @StateObject private var history: HistoryStore
     @StateObject private var passwords: PasswordManager
     @StateObject private var tabs: TabManager
+    @StateObject private var adBlocker: AdBlocker
     @StateObject private var store = ScriptStore()
     @StateObject private var shortcuts = ShortcutStore()
     @Environment(\.scenePhase) private var scenePhase
@@ -25,9 +26,11 @@ struct BrowserView: View {
     init() {
         let history = HistoryStore()
         let passwords = PasswordManager()
+        let adBlocker = AdBlocker()
         _history = StateObject(wrappedValue: history)
         _passwords = StateObject(wrappedValue: passwords)
-        _tabs = StateObject(wrappedValue: TabManager(history: history, passwords: passwords))
+        _adBlocker = StateObject(wrappedValue: adBlocker)
+        _tabs = StateObject(wrappedValue: TabManager(history: history, passwords: passwords, adBlocker: adBlocker))
     }
 
     var body: some View {
@@ -49,6 +52,7 @@ struct BrowserView: View {
             Divider()
             BottomBar(browser: browser,
                       shortcuts: shortcuts,
+                      adBlocker: adBlocker,
                       tabCount: tabs.tabs.count,
                       onConsole: toggleConsole,
                       onSheet: { which in
@@ -222,6 +226,7 @@ struct AddressBar: View {
 struct BottomBar: View {
     @ObservedObject var browser: BrowserModel
     @ObservedObject var shortcuts: ShortcutStore
+    @ObservedObject var adBlocker: AdBlocker
     let tabCount: Int
     var onConsole: () -> Void
     var onSheet: (BrowserView.Sheet) -> Void
@@ -274,6 +279,24 @@ struct BottomBar: View {
 
             Menu {
                 Button { onNewTab(true) } label: { Label("Новая вкладка инкогнито", systemImage: "theatermasks") }
+                Divider()
+                if !browser.showsStartPage {
+                    Button { browser.showFind() } label: {
+                        Label("Найти на странице", systemImage: "doc.text.magnifyingglass")
+                    }
+                }
+                Toggle(isOn: $adBlocker.enabled) {
+                    Label("Блокировка рекламы", systemImage: "shield.lefthalf.filled")
+                }
+                if adBlocker.enabled, let host = browser.pageURL?.host, !browser.showsStartPage {
+                    Button { adBlocker.toggleException(for: host) } label: {
+                        if adBlocker.isAllowed(on: host) {
+                            Label("Блокировать рекламу на этом сайте", systemImage: "shield")
+                        } else {
+                            Label("Разрешить рекламу на этом сайте", systemImage: "shield.slash")
+                        }
+                    }
+                }
                 Divider()
                 Button(action: onConsole) { Label("Консоль", systemImage: "terminal") }
                 Button { onSheet(.scripts) } label: { Label("Скрипты", systemImage: "curlybraces") }
