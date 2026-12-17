@@ -20,8 +20,8 @@ jobs:
       - name: Build (unsigned)
         run: |
           xcodebuild \
-            -project JSBrowser.xcodeproj \
-            -scheme JSBrowser \
+            -project SlideBrowser.xcodeproj \
+            -scheme SlideBrowser \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
@@ -34,20 +34,20 @@ jobs:
       - name: Package IPA
         run: |
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/JSBrowser.app Payload/
-          zip -qry JSBrowser.ipa Payload
+          cp -R build/Build/Products/Release-iphoneos/SlideBrowser.app Payload/
+          zip -qry SlideBrowser.ipa Payload
 
       - uses: actions/upload-artifact@v4
         with:
-          name: JSBrowser-ipa
-          path: JSBrowser.ipa
+          name: SlideBrowser-ipa
+          path: SlideBrowser.ipa
 
       # Сборка для симулятора — для предпросмотра в браузере на appetize.io
       - name: Build for Simulator
         run: |
           xcodebuild \
-            -project JSBrowser.xcodeproj \
-            -scheme JSBrowser \
+            -project SlideBrowser.xcodeproj \
+            -scheme SlideBrowser \
             -configuration Debug \
             -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' \
@@ -55,9 +55,9 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
           cd build-sim/Build/Products/Debug-iphonesimulator
-          zip -qry "$GITHUB_WORKSPACE/JSBrowser-simulator.zip" JSBrowser.app
+          zip -qry "$GITHUB_WORKSPACE/SlideBrowser-simulator.zip" SlideBrowser.app
 
       - uses: actions/upload-artifact@v4
         with:
-          name: JSBrowser-simulator-for-appetize
-          path: JSBrowser-simulator.zip
+          name: SlideBrowser-simulator-for-appetize
+          path: SlideBrowser-simulator.zip

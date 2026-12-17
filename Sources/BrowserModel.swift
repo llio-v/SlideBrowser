@@ -44,8 +44,8 @@ final class BrowserModel: NSObject, ObservableObject {
     /// Перехватывает console.log/warn/error и ошибки страницы и шлёт их в приложение.
     private let consoleBridge = #"""
     (function () {
-      if (window.__jsbConsole) return;
-      window.__jsbConsole = true;
+      if (window.__slideConsole) return;
+      window.__slideConsole = true;
       function fmt(a) {
         if (a === undefined) return 'undefined';
         if (typeof a === 'string') return a;

@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct JSBrowserApp: App {
+struct SlideBrowserApp: App {
     var body: some Scene {
         WindowGroup {
             BrowserView()

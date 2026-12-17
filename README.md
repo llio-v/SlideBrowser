@@ -1,4 +1,4 @@
-# JS Browser для iOS
+# SlideBrowser для iOS
 
 Браузер на WKWebView, в котором можно вставлять JavaScript в страницы.
 
@@ -17,12 +17,12 @@
 
 1. Залей проект в репозиторий на GitHub (workflow лежит в `.github/workflows/build.yml`).
 2. Открой вкладку **Actions** → workflow **Build IPA** запустится сам (или нажми *Run workflow*).
-3. Через пару минут в запуске появится артефакт **JSBrowser-ipa** → скачай, распакуй, получишь `JSBrowser.ipa`.
+3. Через пару минут в запуске появится артефакт **SlideBrowser-ipa** → скачай, распакуй, получишь `SlideBrowser.ipa`.
 
 ## Установка на iPhone с Windows
 
 1. Поставь [Sideloadly](https://sideloadly.io) и iTunes (версию с сайта Apple, не из Microsoft Store).
-2. Подключи iPhone кабелем, перетащи `JSBrowser.ipa` в Sideloadly, введи Apple ID → Start.
+2. Подключи iPhone кабелем, перетащи `SlideBrowser.ipa` в Sideloadly, введи Apple ID → Start.
 3. На iPhone: Настройки → Основные → VPN и управление устройством → доверять своему Apple ID.
 4. На iOS 16+ включи **Режим разработчика** (Настройки → Конфиденциальность и безопасность).
 
@@ -33,7 +33,7 @@
 ```
 brew install xcodegen
 xcodegen generate
-open JSBrowser.xcodeproj
+open SlideBrowser.xcodeproj
 ```
 
 Выбери свою команду в Signing & Capabilities и запусти на устройстве.
