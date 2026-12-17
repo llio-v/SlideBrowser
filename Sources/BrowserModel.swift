@@ -205,8 +205,10 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable {
     private static let googleHeaderCleanup = #"""
     (function () {
       if (!/(^|\.)google\.[a-z.]+$/.test(location.hostname) || location.pathname !== '/search') return;
+      var hiddenRow = null;
       function hideEl(el) { if (el) el.style.setProperty('display', 'none', 'important'); }
       function run() {
+        if (hiddenRow && hiddenRow.isConnected) return; // уже спрятано
         var q = document.querySelector('textarea[name=q], input[name=q]');
         var acc = document.querySelector('a[href*="accounts.google.com"]');
         if (!q || !acc) return;
@@ -222,14 +224,13 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable {
           return;
         }
         hideEl(row);
+        hiddenRow = row;
+        // отступ, чтобы поиск не прилипал к адресной строке
+        common.style.setProperty('padding-top', '12px', 'important');
       }
-      var queued = false;
-      run();
-      new MutationObserver(function () {
-        if (queued) return;
-        queued = true;
-        requestAnimationFrame(function () { queued = false; run(); });
-      }).observe(document.documentElement, { childList: true, subtree: true });
+      // Срабатывает прямо во время загрузки, до отрисовки — шапка не успевает мелькнуть
+      new MutationObserver(run).observe(document, { childList: true, subtree: true });
+      document.addEventListener('DOMContentLoaded', run);
     })();
     """#
 
@@ -308,7 +309,7 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable {
                                        injectionTime: .atDocumentStart,
                                        forMainFrameOnly: false))
         ucc.addUserScript(WKUserScript(source: Self.googleHeaderCleanup,
-                                       injectionTime: .atDocumentEnd,
+                                       injectionTime: .atDocumentStart,
                                        forMainFrameOnly: true,
                                        in: .defaultClient))
         ucc.addUserScript(WKUserScript(source: PasswordScripts.capture,
