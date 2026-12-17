@@ -5,6 +5,9 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-15
@@ -61,3 +64,15 @@ jobs:
         with:
           name: SlideBrowser-simulator-for-appetize
           path: SlideBrowser-simulator.zip
+
+      # Готовые файлы в Releases — прямые ссылки, без zip-в-zip
+      - name: Publish release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: SlideBrowser build ${{ github.run_number }}
+          make_latest: true
+          files: |
+            SlideBrowser.ipa
+            SlideBrowser-simulator.zip

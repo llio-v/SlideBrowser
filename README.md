@@ -17,7 +17,7 @@
 
 1. Залей проект в репозиторий на GitHub (workflow лежит в `.github/workflows/build.yml`).
 2. Открой вкладку **Actions** → workflow **Build IPA** запустится сам (или нажми *Run workflow*).
-3. Через пару минут в запуске появится артефакт **SlideBrowser-ipa** → скачай, распакуй, получишь `SlideBrowser.ipa`.
+3. Через пару минут готовые файлы появятся в **Releases** (справа на странице репозитория): `SlideBrowser.ipa` для айфона и `SlideBrowser-simulator.zip` для appetize.io (загружать как есть, не распаковывая).
 
 ## Установка на iPhone с Windows
 
