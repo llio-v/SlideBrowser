@@ -207,20 +207,21 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable {
       if (!/(^|\.)google\.[a-z.]+$/.test(location.hostname) || location.pathname !== '/search') return;
       function hideEl(el) { if (el) el.style.setProperty('display', 'none', 'important'); }
       function run() {
-        var logo = document.querySelector('a[href*="/webhp"], a[aria-label="Google"], img[alt="Google"], svg[aria-label="Google"]');
-        var account = document.querySelector('a[href*="accounts.google.com"]');
-        if (!logo && !account) return;
-        var hasSearch = function (el) { return el.querySelector('input[name=q], textarea[name=q], form'); };
-        if (logo && account) {
-          var common = logo.parentElement;
-          while (common && !common.contains(account)) common = common.parentElement;
-          if (common && common !== document.body && common !== document.documentElement && !hasSearch(common)) {
-            hideEl(common);
-            return;
-          }
+        var q = document.querySelector('textarea[name=q], input[name=q]');
+        var acc = document.querySelector('a[href*="accounts.google.com"]');
+        if (!q || !acc) return;
+        // Общий контейнер шапки и поиска…
+        var common = acc.parentElement;
+        while (common && !common.contains(q)) common = common.parentElement;
+        if (!common) return;
+        // …и в нём строка, где кнопка входа (меню, логотип, «Войти»)
+        var row = acc;
+        while (row.parentElement && row.parentElement !== common) row = row.parentElement;
+        if (row === common || row.contains(q) || row.querySelector('#rso, #search, #center_col')) {
+          hideEl(acc);
+          return;
         }
-        hideEl(logo && (logo.closest('a') || logo));
-        hideEl(account);
+        hideEl(row);
       }
       var queued = false;
       run();
