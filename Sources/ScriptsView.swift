@@ -17,14 +17,20 @@ struct ScriptsView: View {
                         } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: script.enabled ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3)
                                     .foregroundStyle(script.enabled ? .green : .secondary)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(script.name)
-                                    Text(script.match.isEmpty ? "*" : script.match)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                    // Шаблон показываем, только если скрипт не для всех сайтов
+                                    let m = script.match.trimmingCharacters(in: .whitespaces)
+                                    if !m.isEmpty && m != "*" {
+                                        Text(m)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
                             }
+                            .padding(.vertical, 2)
                         }
                         .swipeActions(edge: .leading) {
                             Button {
@@ -35,10 +41,21 @@ struct ScriptsView: View {
                             }
                             .tint(script.enabled ? .gray : .green)
                         }
+                        .contextMenu {
+                            Button { store.toggle(script.id) } label: {
+                                Label(script.enabled ? "Выключить" : "Включить",
+                                      systemImage: script.enabled ? "pause" : "play")
+                            }
+                            Button(role: .destructive) {
+                                store.scripts.removeAll { $0.id == script.id }
+                            } label: {
+                                Label("Удалить", systemImage: "trash")
+                            }
+                        }
                     }
                     .onDelete { store.scripts.remove(atOffsets: $0) }
                 } footer: {
-                    Text("Включённые скрипты сами запускаются после загрузки подходящих страниц. Изменения применяются после перезагрузки страницы. Свайп вправо — вкл/выкл, влево — удалить.")
+                    Text("Включённые скрипты сами запускаются после загрузки подходящих страниц. Изменения применяются после перезагрузки страницы. Долгое нажатие или свайп влево — удалить.")
                 }
             }
             .navigationTitle("Скрипты")

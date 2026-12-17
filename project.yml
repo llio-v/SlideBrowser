@@ -1,6 +1,7 @@
 name: SlideBrowser
 options:
   bundleIdPrefix: com.ehor
+  developmentLanguage: ru
   deploymentTarget:
     iOS: "16.0"
 
@@ -14,6 +15,8 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: SlideBrowser
+        CFBundleDevelopmentRegion: ru
+        CFBundleLocalizations: [ru]
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
